@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addMonths, parseMoney, parsePhone, smsParts } from "../src/lib/format";
 import { encryptPush } from "../src/providers/push";
-import { b64url, unb64 } from "../src/lib/crypto";
+import { b64url } from "../src/lib/crypto";
 import { TEMPLATES, fill } from "../src/domain/templates";
 import { mode } from "../src/env";
 import { env } from "./helpers";
@@ -29,14 +29,20 @@ describe("units", () => {
   it("never uses a mock in production", () => {
     expect(mode({ ...env, ENVIRONMENT: "production", EMAIL_MODE: "mock" }, "EMAIL")).toBe("off");
   });
-  it("matches the RFC 8291 push encryption example", async () => {
-    const pub = unb64("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8");
-    const jwk = { kty: "EC", crv: "P-256", x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33)) }, alg = { name: "ECDH", namedCurve: "P-256" };
-    const keys = {
-      publicKey: await crypto.subtle.importKey("jwk", jwk, alg, true, []),
-      privateKey: await crypto.subtle.importKey("jwk", { ...jwk, d: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw" }, alg, true, ["deriveBits"]),
-    } as CryptoKeyPair;
-    const out = await encryptPush({ endpoint: "", auth: "BTBZMqHH6r4Tts7J_aSIgg", p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4" }, "When I grow up, I want to be a watermelon", { salt: unb64("DGv6ra1nlYgDCS1FRnbzlw"), keys });
-    expect(b64url(out)).toBe("DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN");
+  it("encrypts alerts so that only the device can read them", async () => {
+    const alg = { name: "ECDH", namedCurve: "P-256" }, enc = new TextEncoder();
+    const device = (await crypto.subtle.generateKey(alg, true, ["deriveBits"])) as CryptoKeyPair, auth = crypto.getRandomValues(new Uint8Array(16));
+    const pub = new Uint8Array((await crypto.subtle.exportKey("raw", device.publicKey)) as ArrayBuffer);
+    const out = await encryptPush({ endpoint: "", auth: b64url(auth), p256dh: b64url(pub) }, "A payment came in");
+    // What a phone does with it, written from RFC 8291 using the built-in HKDF rather than the app's own.
+    const hkdf = async (ikm: ArrayBuffer | Uint8Array, salt: Uint8Array, info: Uint8Array, len: number) =>
+      crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]), len * 8);
+    const salt = out.slice(0, 16), sender = out.slice(21, 86);
+    expect([...out.slice(16, 21)]).toEqual([0, 0, 16, 0, 65]);
+    const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: await crypto.subtle.importKey("raw", sender, alg, false, []) } as any, device.privateKey, 256);
+    const ikm = await hkdf(shared, auth, new Uint8Array([...enc.encode("WebPush: info\0"), ...pub, ...sender]), 32);
+    const key = await crypto.subtle.importKey("raw", await hkdf(ikm, salt, enc.encode("Content-Encoding: aes128gcm\0"), 16), "AES-GCM", false, ["decrypt"]);
+    const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: await hkdf(ikm, salt, enc.encode("Content-Encoding: nonce\0"), 12) }, key, out.slice(86)));
+    expect(new TextDecoder().decode(plain)).toBe("A payment came in\x02");
   });
 });

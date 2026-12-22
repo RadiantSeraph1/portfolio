@@ -3,6 +3,7 @@ import { UserError } from "../env";
 import { type Row, all, audit, auditStmt, must, one, run, settings, stmt } from "../lib/db";
 import { DAY, addMonths, now, parseDate, parseMoney, text, today } from "../lib/format";
 import { id } from "../lib/crypto";
+import { COST, type Room } from "../cron";
 import { notify } from "../providers/push";
 import { draftMessage, requireReachable } from "./messages";
 import { draftInvoice } from "./invoices";
@@ -21,21 +22,33 @@ export async function createProject(env: Env, clientId: string, name: string, ac
   return pid;
 }
 
-export async function loadProject(env: Env, pid: string, clientId?: string) {
-  const project = await must(env, "Project", `SELECT p.*, c.name AS client_name FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = ?${clientId ? " AND p.client_id = ?" : ""}`, ...(clientId ? [pid, clientId] : [pid]));
+/** Loads any number of projects in seven queries. `where` picks them, using p for the project and c for its client. */
+export async function loadProjects(env: Env, where: string, ...args: unknown[]) {
+  const projects = await all(env, `SELECT p.*, c.name AS client_name FROM projects p JOIN clients c ON c.id = p.client_id WHERE ${where}`, ...args);
+  if (!projects.length) return [];
+  const ids = JSON.stringify(projects.map((p) => p.id)), mine = "project_id IN (SELECT value FROM json_each(?))";
   const [documents, milestones, invoices, checklist, files, plans] = await Promise.all([
-    all(env, "SELECT d.*, (SELECT accepted_at FROM acceptances a WHERE a.document_id = d.id) AS accepted_at FROM documents d WHERE project_id = ?", pid),
-    all(env, "SELECT * FROM milestones WHERE project_id = ? ORDER BY position", pid),
-    all(env, "SELECT * FROM invoice_view WHERE project_id = ? AND NOT (status = 'void' AND number IS NULL) ORDER BY created_at", pid),
-    all(env, "SELECT * FROM checklist WHERE project_id = ? ORDER BY position", pid),
-    all(env, "SELECT * FROM files WHERE project_id = ? ORDER BY created_at DESC", pid),
-    all(env, "SELECT * FROM maintenance_plans WHERE project_id = ? ORDER BY created_at DESC", pid),
+    all(env, `SELECT d.*, (SELECT accepted_at FROM acceptances a WHERE a.document_id = d.id) AS accepted_at FROM documents d WHERE ${mine}`, ids),
+    all(env, `SELECT * FROM milestones WHERE ${mine} ORDER BY position`, ids),
+    all(env, `SELECT * FROM invoice_view WHERE ${mine} AND NOT (status = 'void' AND number IS NULL) ORDER BY created_at`, ids),
+    all(env, `SELECT * FROM checklist WHERE ${mine} ORDER BY position`, ids),
+    all(env, `SELECT * FROM files WHERE ${mine} ORDER BY created_at DESC`, ids),
+    all(env, `SELECT * FROM maintenance_plans WHERE ${mine} ORDER BY created_at DESC`, ids),
   ]);
-  return {
-    project, milestones, invoices, files, plans,
-    quote: documents.find((d) => d.kind === "quote"), agreement: documents.find((d) => d.kind === "agreement"),
-    onboarding: checklist.filter((c) => c.list === "onboarding"), handover: checklist.filter((c) => c.list === "handover"),
-  };
+  return projects.map((project) => {
+    const of = (rows: Row[]) => rows.filter((r) => r.project_id === project.id);
+    const docs = of(documents), list = of(checklist);
+    return {
+      project, milestones: of(milestones), invoices: of(invoices), files: of(files), plans: of(plans),
+      quote: docs.find((d) => d.kind === "quote"), agreement: docs.find((d) => d.kind === "agreement"),
+      onboarding: list.filter((k) => k.list === "onboarding"), handover: list.filter((k) => k.list === "handover"),
+    };
+  });
+}
+export async function loadProject(env: Env, pid: string, clientId?: string) {
+  const [p] = await loadProjects(env, clientId ? "p.id = ? AND p.client_id = ?" : "p.id = ?", ...(clientId ? [pid, clientId] : [pid]));
+  if (!p) throw new UserError("Project not found.", 404);
+  return p;
 }
 export type Project = Awaited<ReturnType<typeof loadProject>>;
 
@@ -155,16 +168,22 @@ export async function endPlan(env: Env, planId: string, actor: string) {
   await audit(env, actor, "maintenance ended", "project", plan.project_id);
 }
 /** Drafts an invoice a week before each period begins, until the plan ends. */
-export async function billMaintenance(env: Env) {
+/** Drafts maintenance invoices from the plan after `after`. Returns where it stopped, or null when all are done. */
+export async function billMaintenance(env: Env, after = "", room: Room = () => true): Promise<string | null> {
   const horizon = new Date(Date.now() + 7 * DAY).toISOString().slice(0, 10);
-  for (const plan of await all(env, "SELECT m.*, p.client_id, p.name FROM maintenance_plans m JOIN projects p ON p.id = m.project_id WHERE m.status='active' AND m.next_on <= ? AND p.status != 'cancelled'", horizon)) {
+  for (const plan of await all(env, "SELECT m.*, p.client_id, p.name FROM maintenance_plans m JOIN projects p ON p.id = m.project_id WHERE m.status='active' AND m.next_on <= ? AND p.status != 'cancelled' AND m.id > ? ORDER BY m.id", horizon, after)) {
     let { next_on: next, periods_billed: n } = plan;
-    while (next <= horizon) {
-      if (plan.ends_on && next >= plan.ends_on) { await endPlan(env, plan.id, "system"); break; }
-      await draftInvoice(env, { clientId: plan.client_id, projectId: plan.project_id, kind: "maintenance", planId: plan.id, items: [{ description: `${plan.description}, period from ${next}`, qty: 1, unit: plan.amount }], dedupeKey: `plan:${plan.id}:${next}`, actor: "system" });
-      n++;
-      next = addMonths(plan.starts_on, n * (plan.interval === "annual" ? 12 : 1));
-      await run(env, "UPDATE maintenance_plans SET periods_billed=?, next_on=? WHERE id=?", n, next, plan.id);
-    }
+    try {
+      while (next <= horizon) {
+        if (!room(COST.daily)) return after;
+        if (plan.ends_on && next >= plan.ends_on) { await endPlan(env, plan.id, "system"); break; }
+        await draftInvoice(env, { clientId: plan.client_id, projectId: plan.project_id, kind: "maintenance", planId: plan.id, items: [{ description: `${plan.description}, period from ${next}`, qty: 1, unit: plan.amount }], dedupeKey: `plan:${plan.id}:${next}`, actor: "system" });
+        n++;
+        next = addMonths(plan.starts_on, n * (plan.interval === "annual" ? 12 : 1));
+        await run(env, "UPDATE maintenance_plans SET periods_billed=?, next_on=? WHERE id=?", n, next, plan.id);
+      }
+    } catch (e) { console.error(JSON.stringify({ msg: "maintenance invoice failed", plan: plan.id, error: String(e) })); }
+    after = plan.id;
   }
+  return null;
 }

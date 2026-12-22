@@ -1,17 +1,17 @@
 import type { Hono } from "hono";
 import { type App } from "../auth";
 import { UserError } from "../env";
-import { checkFile, form, go, pdf } from "../http";
+import { checkUpload, form, go, pdf } from "../http";
 import { type Row as Rec, all, audit, isUnique, must, one, run, settings } from "../lib/db";
 import { date, dateTime, money, now, oneOf, parseDate, parseEmail, parseMoney, parsePhone, text, today } from "../lib/format";
 import { id } from "../lib/crypto";
 import { CHANNEL_LABEL, channelsFor, draftMessage } from "../domain/messages";
 import { type AgreementContent, type QuoteContent, finalise, loadVersion, parseQuote, quoteFor, saveDraft } from "../domain/documents";
-import { type Project, addPlan, cancelProject, createProject, endPlan, loadProject, progress, readyForHandover, startMilestone, submitMilestone } from "../domain/projects";
+import { type Project, addPlan, cancelProject, createProject, endPlan, loadProject, loadProjects, progress, readyForHandover, startMilestone, submitMilestone } from "../domain/projects";
 import { CAPS, parsePlan } from "../domain/reminders";
 import { draftInvoice, itemsTotal, parseItems, totals } from "../domain/invoices";
+import { documentCopy } from "../domain/pdfs";
 import { fileSize, storeFile } from "../domain/files";
-import { documentPdf } from "../pdf";
 import { TEMPLATES } from "../domain/templates";
 import { Act, Area, Empty, Head, Input, ItemEditor, Items, List, More, Row, Section, Select, Status, Track, invoiceState } from "../ui/kit";
 import { page } from "./shell";
@@ -233,8 +233,7 @@ export function work(app: Hono<App>) {
 
   // ------------------------------------------------------------ projects
   app.get("/projects", async (c) => {
-    const ids = await all(c.env, "SELECT id, status FROM projects ORDER BY created_at DESC LIMIT 200");
-    const open = await Promise.all(ids.filter((p) => p.status === "active" || p.status === "on_hold").map((p) => loadProject(c.env, p.id)));
+    const open = await loadProjects(c.env, "p.status IN ('active','on_hold') ORDER BY p.created_at DESC LIMIT 100");
     const closed = await all(c.env, "SELECT p.*, c.name AS client_name FROM projects p JOIN clients c ON c.id=p.client_id WHERE p.status IN ('completed','cancelled') ORDER BY p.created_at DESC LIMIT 100");
     return page(c, "projects", "Projects", (
       <>
@@ -280,7 +279,7 @@ export function work(app: Hono<App>) {
 
         <Section title="Files">
           {p.files.length ? <List>{p.files.map((f) => <Row href={`/files/${f.id}`} title={f.name} sub={`${f.uploaded_by === "client" ? "From client" : "From you"}, ${date(f.created_at)}, ${fileSize(f.size)}`} />)}</List> : <Empty>No files yet. Anything you add here can be downloaded by the client.</Empty>}
-          <More label="Share a file with the client"><form method="post" action={`/projects/${pid}/files`} enctype="multipart/form-data"><Input label="File" name="file" type="file" required hint="Up to 25 MB" /><button>Upload</button></form></More>
+          <More label="Share a file with the client"><form method="post" action={`/projects/${pid}/files`} data-upload={`/projects/${pid}/files`}><Input label="File" name="file" type="file" required hint="Up to 25 MB" /><button>Upload</button></form></More>
         </Section>
 
         <Section title="Money">
@@ -322,7 +321,7 @@ export function work(app: Hono<App>) {
     await run(c.env, "INSERT INTO costs (id, project_id, description, category, amount, spent_on) VALUES (?,?,?,?,?,?)", id(), pid, text(f.description, "Description", 200), oneOf(f.category, ["domain", "hosting", "software", "contractor", "other"], "Type"), parseMoney(f.amount), parseDate(f.spent_on));
     return go(c, `/projects/${pid}`, "Cost saved.");
   });
-  app.post("/projects/:id/files", async (c) => { await must(c.env, "Project", "SELECT id FROM projects WHERE id=?", c.req.param("id")); await storeFile(c.env, c.req.param("id"), "admin", checkFile((await form(c)).file), "samuel"); return go(c, `/projects/${c.req.param("id")}`, "File shared."); });
+  app.post("/projects/:id/files", async (c) => { await must(c.env, "Project", "SELECT id FROM projects WHERE id=?", c.req.param("id")); await storeFile(c.env, c.req.param("id"), "admin", checkUpload(c), "samuel"); return go(c, `/projects/${c.req.param("id")}`, "File shared."); });
   app.post("/projects/:id/checklist", async (c) => {
     const f = await form(c), pid = c.req.param("id"), list = oneOf(f.list, ["onboarding", "handover"], "List");
     await run(c.env, "INSERT INTO checklist (id, project_id, list, position, label, answer) VALUES (?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM checklist WHERE project_id=? AND list=?),?,?)", id(), pid, list, pid, list, text(f.label, "Item", 300), text(f.answer, "Detail", 1000, false) || null);
@@ -441,7 +440,7 @@ export function work(app: Hono<App>) {
 /** The stored, signed PDF once accepted; before that, a fresh copy of the current version. */
 export async function documentFile(env: App["Bindings"], v: Rec) {
   const sig = await one(env, "SELECT pdf_key FROM acceptances WHERE document_id=?", v.id);
-  if (!sig) return pdf(await documentPdf(env, v), v.number);
+  if (!sig) return pdf(await documentCopy(env, v), v.number);
   const obj = await env.FILES.get(sig.pdf_key);
   if (!obj) throw new UserError("The signed copy could not be found.", 404);
   return pdf(obj.body, v.number);

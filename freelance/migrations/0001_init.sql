@@ -143,6 +143,7 @@ CREATE TABLE checkouts (              -- Paystack transactions we started
   invoice_id TEXT NOT NULL REFERENCES invoices(id),
   amount INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','paid','failed')),
+  checked_at TEXT,                    -- when we last asked Paystack
   created_at TEXT NOT NULL
 );
 CREATE INDEX checkouts_status ON checkouts (status, created_at);
@@ -216,6 +217,7 @@ CREATE TABLE messages (
   by_hand INTEGER NOT NULL DEFAULT 0,
   units INTEGER NOT NULL DEFAULT 0,   -- SMS parts or WhatsApp messages charged
   error TEXT,
+  checked_at TEXT,                    -- when we last asked for a delivery report
   dedupe_key TEXT UNIQUE,
   created_at TEXT NOT NULL
 );

@@ -12,11 +12,11 @@ const concat = (...parts: Uint8Array[]) => {
 const hkdf = async (salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, len: number) =>
   (await hmac("SHA-256", await hmac("SHA-256", salt, ikm), concat(info, new Uint8Array([1])))).slice(0, len);
 
-/** RFC 8291 message encryption. `test` lets the RFC's published example be reproduced exactly. */
-export async function encryptPush(sub: Sub, message: string, test?: { salt: Uint8Array; keys: CryptoKeyPair }) {
+/** RFC 8291 message encryption. */
+export async function encryptPush(sub: Sub, message: string) {
   const client = unb64(sub.p256dh);
-  const keys = test?.keys ?? ((await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair);
-  const salt = test?.salt ?? crypto.getRandomValues(new Uint8Array(16));
+  const keys = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+  const salt = crypto.getRandomValues(new Uint8Array(16));
   const server = new Uint8Array((await crypto.subtle.exportKey("raw", keys.publicKey)) as ArrayBuffer);
   const clientKey = await crypto.subtle.importKey("raw", client, { name: "ECDH", namedCurve: "P-256" }, false, []);
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: clientKey } as any, keys.privateKey, 256));

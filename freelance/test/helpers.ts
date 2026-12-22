@@ -7,20 +7,21 @@ import { one, all, saveSetting } from "../src/lib/db";
 import { totp } from "../src/lib/crypto";
 import { scheduled } from "../src/cron";
 
-export const env = raw as unknown as Env & { MIGRATIONS: any };
+export const env = raw as unknown as Env & { MIGRATIONS: any; TEST_PASSWORD: string };
 
-/** The free plan stops a request at 50 database queries. This wraps the database so every test request is counted. */
-export const queries = { most: 0, where: "" };
-async function counted<T>(where: string, work: (e: typeof env) => Promise<T>): Promise<T> {
-  let n = 0;
+/** The free plan stops a request at 50 database queries, so every request in every test has to stay inside that. */
+export async function counted<T>(where: string, work: (e: typeof env) => Promise<T>): Promise<{ result: T; queries: number }> {
+  let queries = 0;
   const DB = new Proxy(env.DB, { get: (db, k) =>
-    k === "prepare" ? (sql: string) => { n++; return db.prepare(sql); }
+    k === "prepare" ? (sql: string) => { queries++; return db.prepare(sql); }
     : typeof (db as any)[k] === "function" ? (db as any)[k].bind(db) : (db as any)[k] });
-  try { return await work(new Proxy(env, { get: (e, k) => (k === "DB" ? DB : (e as any)[k]) })); }
-  finally { if (n > queries.most) Object.assign(queries, { most: n, where }); }
+  const result = await work(new Proxy(env, { get: (e, k) => (k === "DB" ? DB : (e as any)[k]) }));
+  if (queries > 50) throw new Error(`${where} made ${queries} database queries. The free plan allows 50.`);
+  return { result, queries };
 }
 export const db = { one: (sql: string, ...a: unknown[]) => one<any>(env, sql, ...a), all: (sql: string, ...a: unknown[]) => all<any>(env, sql, ...a) };
-export const cron = () => counted("cron", (e) => scheduled(e));
+/** `minute` picks which step goes first. */
+export const cron = (minute = 0) => counted("cron", (e) => scheduled(e, minute));
 
 export async function migrate() { await applyD1Migrations(env.DB, env.MIGRATIONS); }
 
@@ -32,7 +33,7 @@ export class Browser {
     const h = new Headers(init.headers);
     if (this.cookies.size) h.set("cookie", [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "));
     const ctx = createExecutionContext();
-    const res = await counted(`${init.method ?? "GET"} ${path}`, async (e) => {
+    const { result: res } = await counted(`${init.method ?? "GET"} ${path}`, async (e) => {
       const r = await worker.fetch(new Request(this.origin + path, { redirect: "manual", ...init, headers: h }) as any, e, ctx);
       await waitOnExecutionContext(ctx);
       return r;
@@ -50,6 +51,13 @@ export class Browser {
     const r = await this.fetch(path, { method: "POST", body, headers: { origin: this.origin, "x-form": "1" } });
     return { status: r.status, ...(await r.json<any>()) };
   }
+  /** Sends a file the way app.js does: as the whole request. */
+  async upload(path: string, file: File) {
+    const r = await this.fetch(path, { method: "POST", body: file, headers: { origin: this.origin, "x-form": "1", "x-file-name": encodeURIComponent(file.name), "content-type": file.type, "content-length": String(file.size) } });
+    const out = await r.json<any>();
+    if (!out.to) throw new Error(`Upload to ${path} → ${r.status} ${out.error}`);
+    return out.to as string;
+  }
   /** Posts and fails the test if the app refused. */
   async ok(path: string, fields: Record<string, string | string[] | File> = {}) {
     const r = await this.post(path, fields);
@@ -63,7 +71,7 @@ export async function samuel() {
   const b = new Browser(env.ADMIN_ORIGIN);
   // Codes work once, so each test sign-in resets the marker rather than waiting 30 seconds.
   await env.DB.prepare("DELETE FROM settings WHERE key='totp-step'").run();
-  await b.ok("/login", { email: "owner@example.com", password: "correct horse battery", code: await totp(env.ADMIN_TOTP_SECRET, totpAt + 1) });
+  await b.ok("/login", { email: "owner@example.com", password: env.TEST_PASSWORD, code: await totp(env.ADMIN_TOTP_SECRET, totpAt + 1) });
   return b;
 }
 export const lastMail = (to: string) => db.one("SELECT * FROM mock_outbox WHERE recipient=? ORDER BY rowid DESC", to);

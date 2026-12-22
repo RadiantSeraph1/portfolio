@@ -1,5 +1,11 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { pbkdf2Sync, randomBytes } from "node:crypto";
+
+// Made up fresh for every run, so nothing that looks like a key is kept in the repository.
+const random = () => randomBytes(24).toString("hex");
+const password = random(), salt = randomBytes(16);
+const base32 = [...randomBytes(32)].map((n) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[n % 32]).join("");
 
 export default defineConfig({
   plugins: [
@@ -8,16 +14,16 @@ export default defineConfig({
       miniflare: {
         bindings: {
           MIGRATIONS: await readD1Migrations("./migrations"),
-          // Test-only values. None of these is used anywhere real.
           ADMIN_EMAIL: "owner@example.com",
-          ADMIN_PASSWORD_HASH: "pbkdf2$100000$c2FsdHNhbHRzYWx0c2FsdA$sdYydF5He40GlJg95GSPyzajb_2JdMQM4fwtggzGaZc",
-          ADMIN_TOTP_SECRET: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-          CODE_PEPPER: "test-pepper",
-          PAYSTACK_SECRET_KEY: "sk_test_example",
+          ADMIN_PASSWORD_HASH: `pbkdf2$100000$${salt.toString("base64url")}$${pbkdf2Sync(password, salt, 100000, 32, "sha256").toString("base64url")}`,
+          TEST_PASSWORD: password,
+          ADMIN_TOTP_SECRET: base32,
+          CODE_PEPPER: random(),
+          PAYSTACK_SECRET_KEY: `sk_test_${random()}`,
           PAYSTACK_WEBHOOK_SECRET: "",
-          RESEND_WEBHOOK_SECRET: "whsec_dGVzdHNlY3JldHRlc3RzZWNyZXQ=",
-          META_APP_SECRET: "meta-test-secret",
-          META_VERIFY_TOKEN: "verify-me",
+          RESEND_WEBHOOK_SECRET: `whsec_${randomBytes(24).toString("base64")}`,
+          META_APP_SECRET: random(),
+          META_VERIFY_TOKEN: random(),
           VAPID_PUBLIC_KEY: "",
           VAPID_PRIVATE_KEY: "",
         },

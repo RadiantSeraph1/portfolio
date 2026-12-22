@@ -4,7 +4,8 @@ import type { Env } from "./env";
 import { UserError, mode } from "./env";
 import { type Row, audit, one, rateLimit, run, settings } from "./lib/db";
 import { DAY, HOUR, MIN, later, now, parseEmail, parsePhone } from "./lib/format";
-import { digits, hex, hmac, id, safeEqual, sha256, token, totpStep, verifyPassword } from "./lib/crypto";
+import { heavy } from "./heavy";
+import { digits, hex, hmac, id, safeEqual, sha256, token, totpStep } from "./lib/crypto";
 import { sendEmail } from "./providers/email";
 import { sendSmsCode, smsReaches } from "./providers/sms";
 import { sendWhatsAppCode } from "./providers/whatsapp";
@@ -49,7 +50,7 @@ export async function adminLogin(c: C, form: Row) {
   await rateLimit(c.env, `admin-ip:${ip(c)}`, 10, 15 * MIN);
   const [emailOk, passwordOk, step] = await Promise.all([
     safeEqual(String(form.email ?? "").trim().toLowerCase(), c.env.ADMIN_EMAIL.toLowerCase()),
-    verifyPassword(String(form.password ?? ""), c.env.ADMIN_PASSWORD_HASH),
+    heavy(c.env).checkPassword(String(form.password ?? "").slice(0, 200)),
     totpStep(c.env.ADMIN_TOTP_SECRET, String(form.code ?? "").replace(/\s/g, "")),
   ]);
   if (!emailOk || !passwordOk || step === null) {

@@ -7,7 +7,8 @@ import { date, dateTime, money, parseMoney, plainMoney, smsParts, text, today } 
 import { CHANNELS, CHANNEL_LABEL, addressFor, approveMessage, cancelMessage, contentHash, draftMessage, editMessage, markSentByHand, sendMessage, staleReason } from "../domain/messages";
 import { KIND_LABEL, applyPayment, confirmPayment, issueInvoice, recordManual, recordRefund, rejectPayment, setDisputed, totals, voidInvoice } from "../domain/invoices";
 import { TEMPLATES, type Purpose, placeholders } from "../domain/templates";
-import { METHOD, invoicePdf, receiptPdf } from "../pdf";
+import { METHOD } from "../pdf";
+import { invoiceCopy, receiptCopy } from "../domain/pdfs";
 import { Act, Area, Empty, Head, Input, Items, List, More, Row, Section, Select, Status, invoiceState } from "../ui/kit";
 import { page } from "./shell";
 
@@ -71,7 +72,7 @@ export function moneyRoutes(app: Hono<App>) {
   app.post("/invoices/:id/remind", async (c) => go(c, `/messages/${await writeReminder(c.env, c.req.param("id"), "samuel")}`));
   app.get("/invoices/:id/pdf", async (c) => {
     const i = await must(c.env, "Invoice", "SELECT * FROM invoice_view WHERE id=? AND number IS NOT NULL", c.req.param("id"));
-    return pdf(await invoicePdf(c.env, i, await must(c.env, "Client", "SELECT * FROM clients WHERE id=?", i.client_id)), i.number);
+    return pdf(await invoiceCopy(c.env, i, await must(c.env, "Client", "SELECT * FROM clients WHERE id=?", i.client_id)), i.number);
   });
 
   app.get("/payments/:id", async (c) => {
@@ -177,5 +178,5 @@ export async function writeReminder(env: App["Bindings"], iid: string, actor: st
 }
 export async function receiptFile(env: App["Bindings"], rid: string, clientId?: string) {
   const r = await must(env, "Receipt", `SELECT r.number, r.balance_after, y.* FROM receipts r JOIN payment_view y ON y.id=r.payment_id WHERE r.id=?${clientId ? " AND y.client_id=?" : ""}`, ...(clientId ? [rid, clientId] : [rid]));
-  return pdf(await receiptPdf(env, r, await must(env, "Client", "SELECT * FROM clients WHERE id=?", r.client_id)), r.number);
+  return pdf(await receiptCopy(env, r, await must(env, "Client", "SELECT * FROM clients WHERE id=?", r.client_id)), r.number);
 }

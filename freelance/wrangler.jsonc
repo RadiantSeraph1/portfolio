@@ -6,7 +6,10 @@
   "observability": { "enabled": true, "traces": { "enabled": true } },
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "rules": [{ "type": "Data", "globs": ["**/*.ttf"], "fallthrough": true }],
-  "triggers": { "crons": ["*/10 * * * *"] },
+  "triggers": { "crons": ["* * * * *"] },
+  // Runs the Worker near the database instead of near the visitor: pages make several queries each.
+  "placement": { "mode": "smart" },
+  "exports": { "Heavy": { "type": "durable-object", "storage": "sqlite" } },
 
   // Local development and tests. Every provider is a mock, so nothing leaves the machine.
   "vars": {
@@ -24,6 +27,7 @@
     "GRAPH_VERSION": "v27.0",
     "VAPID_PUBLIC_KEY": ""
   },
+  "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
   "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-dev", "database_id": "local", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-dev" }],
 
@@ -51,6 +55,7 @@
         "GRAPH_VERSION": "v27.0",
         "VAPID_PUBLIC_KEY": ""
       },
+      "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
       "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-staging", "database_id": "REPLACE_WITH_STAGING_ID", "migrations_dir": "migrations" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-staging" }]
     },
@@ -77,6 +82,7 @@
         "GRAPH_VERSION": "v27.0",
         "VAPID_PUBLIC_KEY": ""
       },
+      "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
       "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os", "database_id": "REPLACE_WITH_PRODUCTION_ID", "migrations_dir": "migrations" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os" }]
     }

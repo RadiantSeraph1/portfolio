@@ -6,7 +6,7 @@ import { admin } from "./admin/app";
 import { portal } from "./portal/app";
 import { api } from "./api";
 import { webhooks } from "./webhooks";
-import { scheduled } from "./cron";
+import { heavy } from "./heavy";
 import { Doc, Head } from "./ui/kit";
 
 function site(surface: "admin" | "portal") {
@@ -31,6 +31,7 @@ function site(surface: "admin" | "portal") {
 const adminSite = site("admin").route("/api", api).use(sameOrigin).route("/", admin);
 const portalSite = site("portal").route("/webhooks", webhooks).use(sameOrigin).route("/", portal);
 
+export { Heavy } from "./heavy";
 export default {
   async fetch(request, env, ctx) {
     // Each hostname gets only its own app; anything else gets nothing.
@@ -40,6 +41,6 @@ export default {
     return new Response("Not found", { status: 404 });
   },
   async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(scheduled(env));
+    ctx.waitUntil(heavy(env).tick());
   },
 } satisfies ExportedHandler<Env>;

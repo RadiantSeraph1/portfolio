@@ -2,11 +2,12 @@ import type { Hono } from "hono";
 import type { App } from "../auth";
 import { type Env, UserError, mode } from "../env";
 import { form, go } from "../http";
-import { all, audit, run, saveSetting, settings } from "../lib/db";
+import { all, audit, one, run, saveSetting, settings } from "../lib/db";
 import { DAY, date, dateTime, later, now, text, today } from "../lib/format";
 import { id, sha256, token } from "../lib/crypto";
 import { CAPS, parsePlan } from "../domain/reminders";
 import { TEMPLATES, type Purpose, metaText } from "../domain/templates";
+import { STORAGE, fileSize, storageUsed } from "../domain/files";
 import { smsBalance } from "../providers/sms";
 import { notify } from "../providers/push";
 import { Act, Area, Empty, Head, Input, List, More, Row, Section } from "../ui/kit";
@@ -58,7 +59,7 @@ export function settingsRoutes(app: Hono<App>) {
           </Section>
           <Section title="Spending limits">
             <p class="sub">Sending stops when a limit is reached, and you are told.</p>
-            <div class="pair"><Input label="SMS a month" name="smsPerMonth" value={s.limits.smsPerMonth} inputmode="numeric" /><Input label="Longest message, in SMS" name="smsPartsPerMessage" value={s.limits.smsPartsPerMessage} inputmode="numeric" /><Input label="WhatsApp messages a month" name="whatsappPerMonth" value={s.limits.whatsappPerMonth} inputmode="numeric" /><Input label="Sign-in codes a day by SMS or WhatsApp" name="authSmsPerDay" value={s.limits.authSmsPerDay} inputmode="numeric" /></div>
+            <div class="pair"><Input label="Emails a day" name="emailPerDay" value={s.limits.emailPerDay} inputmode="numeric" /><Input label="SMS a month" name="smsPerMonth" value={s.limits.smsPerMonth} inputmode="numeric" /><Input label="Longest message, in SMS" name="smsPartsPerMessage" value={s.limits.smsPartsPerMessage} inputmode="numeric" /><Input label="WhatsApp messages a month" name="whatsappPerMonth" value={s.limits.whatsappPerMonth} inputmode="numeric" /><Input label="Sign-in codes a day by SMS or WhatsApp" name="authSmsPerDay" value={s.limits.authSmsPerDay} inputmode="numeric" /></div>
           </Section>
           <Section title="Lists for new projects">
             <Area label="Onboarding: what you ask clients for" name="onboarding" value={s.onboarding.join("\n")} rows={6} hint="One per line" />
@@ -72,7 +73,7 @@ export function settingsRoutes(app: Hono<App>) {
     const f = await form(c);
     const count = (k: string, max: number) => { const n = Number(f[k]); if (!Number.isInteger(n) || n < 0 || n > max) throw new UserError(`Limits must be whole numbers up to ${max}.`); return n; };
     const lines = (k: string) => String(f[k] ?? "").split("\n").map((l) => l.trim().slice(0, 300)).filter(Boolean).slice(0, 40);
-    const plan = parsePlan(f), limits = { smsPerMonth: count("smsPerMonth", 10000), smsPartsPerMessage: count("smsPartsPerMessage", 10), whatsappPerMonth: count("whatsappPerMonth", 10000), authSmsPerDay: count("authSmsPerDay", 500) };
+    const plan = parsePlan(f), limits = { emailPerDay: count("emailPerDay", 10000), smsPerMonth: count("smsPerMonth", 10000), smsPartsPerMessage: count("smsPartsPerMessage", 10), whatsappPerMonth: count("whatsappPerMonth", 10000), authSmsPerDay: count("authSmsPerDay", 500) };
     await saveSetting(c.env, "business", { name: text(f.name, "Name", 120), address: text(f.address, "Address", 200, false), phone: text(f.phone, "Phone", 60, false), email: text(f.email, "Email", 200), footer: "" });
     await saveSetting(c.env, "payTo", { momo: text(f.momo, "Mobile money", 400, false), bank: text(f.bank, "Bank", 400, false) });
     await saveSetting(c.env, "reminders", plan);
@@ -104,15 +105,17 @@ export function settingsRoutes(app: Hono<App>) {
 
   app.get("/settings/connections", async (c) => {
     const s = await settings(c.env);
-    const [balance, used] = await Promise.all([
+    const [balance, used, stored, mails] = await Promise.all([
       smsBalance(c.env).then((b) => (b ? `${b.balance + b.bonus} SMS credits left` : null), () => "Couldn't read the balance"),
       all(c.env, "SELECT channel, COALESCE(SUM(units),0) AS n FROM messages WHERE sent_at >= ? AND by_hand=0 GROUP BY channel", today().slice(0, 7)),
+      storageUsed(c.env),
+      one<{ n: number }>(c.env, "SELECT COUNT(*) AS n FROM messages WHERE channel='email' AND by_hand=0 AND sent_at >= ?", today()),
     ]);
     const n = (ch: string) => used.find((u) => u.channel === ch)?.n ?? 0;
     return page(c, "more", "Connections", (
       <><Head title="Connections" back={["/more", "More"]} sub="Turned on in the server settings, one at a time. SETUP.md has the steps." />
         <List>{connections(c.env).map(([name, m, missing]) => <Row title={name} sub={m === "mock" ? "Practice mode: nothing really goes out" : missing.length ? `Still needs ${missing.join(", ")}` : "All keys are in place"} status={<span class={`status ${m === "live" && !missing.length ? "good" : m === "mock" ? "wait" : ""}`}>{m === "live" ? (missing.length ? "Incomplete" : "On") : m === "mock" ? "Practice" : "Off"}</span>} />)}</List>
-        <Section title="Use this month"><List><Row title="SMS" sub={balance ?? "Not connected"} value={`${n("sms")} of ${s.limits.smsPerMonth}`} /><Row title="WhatsApp" value={`${n("whatsapp")} of ${s.limits.whatsappPerMonth}`} /></List></Section>
+        <Section title="What you have used"><List><Row title="Client emails today" value={`${mails!.n} of ${s.limits.emailPerDay}`} /><Row title="SMS this month" sub={balance ?? "Not connected"} value={`${n("sms")} of ${s.limits.smsPerMonth}`} /><Row title="WhatsApp this month" value={`${n("whatsapp")} of ${s.limits.whatsappPerMonth}`} /><Row title="File storage" sub={`Uploads stop at ${fileSize(STORAGE.uploads)}, inside the ${fileSize(STORAGE.included)} Cloudflare includes`} value={fileSize(stored)} /></List></Section>
         <Section title="WhatsApp templates"><p class="sub">Create each of these in WhatsApp Manager with exactly this name and text, category Utility, language English. Tick it here once Meta approves it. Also create an Authentication template named <code>sign_in_code</code> with a copy-code button.</p>
           <form method="post" action="/settings/whatsapp">{WA_PURPOSES.map((p) => <><label class="check"><input type="checkbox" name="approved" value={p} checked={s.whatsappApproved.includes(p)} /><span><b>{p}</b><pre class="prose">{metaText(p)}</pre></span></label></>)}<button>Save approvals</button></form>
         </Section></>

@@ -7,7 +7,7 @@ import { type Item, itemsTotal, parseItems } from "./invoices";
 import { draftMessage, requireReachable } from "./messages";
 import { afterAgreementSigned } from "./projects";
 import { notify } from "../providers/push";
-import { documentPdf } from "../pdf";
+import { heavy } from "../heavy";
 
 export interface Stage { kind: "deposit" | "milestone" | "final"; title: string; detail?: string; amount: number }
 export interface QuoteContent { summary: string; items: Item[]; excluded: string; schedule: Stage[]; validUntil: string }
@@ -94,7 +94,7 @@ export async function accept(env: Env, did: string, versionId: string, signerNam
   const at = now();
   const name = text(signerName, "Your full name", 120);
   const statement = d.kind === "quote" ? ACCEPT_STATEMENT : SIGN_STATEMENT;
-  const pdf = await documentPdf(env, d, { name, contact: signer.contact, at, statement });
+  const pdf = await heavy(env).drawDocument(d, { name, contact: signer.contact, at, statement });
   const pdfHash = await sha256(pdf);
   const key = `accepted/${did}/${versionId}-${id()}.pdf`;
   await env.FILES.put(key, pdf, { httpMetadata: { contentType: "application/pdf" } });

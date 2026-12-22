@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { UserError } from "../env";
 import { type ReminderPlan, type Row, all, settings } from "../lib/db";
 import { daysBetween, today } from "../lib/format";
+import { COST, type Room } from "../cron";
 import { draftMessage } from "./messages";
 
 /** Hard limits, whatever a client's own schedule says. */
@@ -28,18 +29,23 @@ export function dueOffset(plan: ReminderPlan, dueOn: string, on = today()): numb
   return days.includes(offset) ? offset : days.includes(offset - 1) ? offset - 1 : null;
 }
 
-export async function draftReminders(env: Env) {
+/** Writes the reminders due today, from the invoice after `after`. Returns where it stopped, or null when all are done. */
+export async function draftReminders(env: Env, after = "", room: Room = () => true): Promise<string | null> {
   const { reminders: fallback } = await settings(env);
   const rows = await all(env,
     `SELECT i.id, i.client_id, i.project_id, i.due_on, c.reminders,
        (SELECT COUNT(*) FROM messages m WHERE m.invoice_id = i.id AND m.purpose='reminder' AND m.status IN ('sent','delivered')) AS sent,
        (SELECT COUNT(*) FROM messages m WHERE m.invoice_id = i.id AND m.purpose IN ('reminder','invoice') AND m.status IN ('pending','approved','sending')) AS open
      FROM invoice_view i JOIN clients c ON c.id = i.client_id
-     WHERE i.status='issued' AND i.balance > 0 AND c.reminders_paused = 0 AND c.status != 'archived' AND COALESCE(i.project_status,'active') IN ('active','completed')`);
+     WHERE i.status='issued' AND i.balance > 0 AND c.reminders_paused = 0 AND c.status != 'archived' AND COALESCE(i.project_status,'active') IN ('active','completed') AND i.id > ? ORDER BY i.id`, after);
   for (const r of rows) {
     const plan: ReminderPlan = r.reminders ? JSON.parse(r.reminders) : fallback;
     const offset = dueOffset(plan, r.due_on);
     if (offset === null || r.open || r.sent >= Math.min(plan.max, CAPS.max)) continue;
-    await draftMessage(env, { clientId: r.client_id, projectId: r.project_id, purpose: "reminder", invoiceId: r.id, actor: "system", dedupeKey: `reminder:${r.id}:${offset}` });
+    if (!room(COST.daily)) return after;
+    try { await draftMessage(env, { clientId: r.client_id, projectId: r.project_id, purpose: "reminder", invoiceId: r.id, actor: "system", dedupeKey: `reminder:${r.id}:${offset}` }); }
+    catch (e) { console.error(JSON.stringify({ msg: "reminder failed", invoice: r.id, error: String(e) })); }
+    after = r.id;
   }
+  return null;
 }

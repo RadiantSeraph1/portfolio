@@ -24,7 +24,16 @@ document.querySelectorAll("form").forEach((form) => {
     const data = new FormData(form, e.submitter), buttons = form.querySelectorAll("button");
     buttons.forEach((b) => (b.disabled = true));
     let out;
-    try { out = await (await fetch(form.action, { method: "POST", body: data, headers: { "X-Form": "1" } })).json(); }
+    const picked = form.querySelector("input[type=file]"), file = picked?.files[0];
+    if (picked) data.delete(picked.name);
+    try {
+      if (file) {
+        // The file goes up on its own, as the whole request, so the server can stream it to storage.
+        out = await (await fetch(form.dataset.upload, { method: "POST", body: file, headers: { "X-Form": "1", "X-File-Name": encodeURIComponent(file.name) } })).json();
+        data.set("uploaded", file.name);
+      }
+      if (!out?.error && (!file || form.getAttribute("action") !== form.dataset.upload)) out = await (await fetch(form.action, { method: "POST", body: data, headers: { "X-Form": "1" } })).json();
+    }
     catch { out = { error: "No answer from the server. Check your connection, then reload to see whether it went through." }; }
     if (out.to) {
       const to = new URL(out.to, location.href);

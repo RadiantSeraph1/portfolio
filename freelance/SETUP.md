@@ -29,8 +29,19 @@ npx wrangler d1 execute DB --local --command "SELECT recipient, body FROM mock_o
 ## 2. Cloudflare account
 
 1. **Move the domain's DNS to Cloudflare.** Workers can only use a custom domain that is on Cloudflare. DNS is at Spaceship today. Add `samuelmaclar.com` in Cloudflare, compare the records it imports with the ones at Spaceship, and fix any difference. Set the records that point to Vercel to "DNS only". Only then change the nameservers at Spaceship. If a Vercel record is missed, your portfolio site goes down.
-2. **Turn on R2** (private file storage). It asks for a payment card.
-3. **Use the Workers Paid plan.** The free plan allows 10 ms of processing per request, which password checks and PDFs can exceed.
+2. **Turn on R2** (private file storage). It asks for a payment card, and use beyond the free amount is charged. The app stops uploads at 8 GB of the free 10 GB. Also add a billing alert under **Manage Account > Billing**.
+3. **Stay on the Workers Free plan.** The app is built to fit it, and nothing here upgrades it.
+
+How it fits the free plan:
+
+| Free limit | What the app does |
+|---|---|
+| 10 ms of processing per request | Password checks, PDFs and scheduled work run in a Durable Object, which gets 30 seconds |
+| 50 database queries per request | Lists load all projects together. Scheduled work runs every minute, does what fits, and carries on the next minute. The tests fail if any request goes over |
+| 10 GB of file storage | Files stream straight to storage, and uploads stop at 8 GB. **More > Connections** shows how much is used |
+| 100,000 requests a day | One freelancer's clients should use a small part of this. At the limit Cloudflare returns errors until midnight UTC, and doesn't charge |
+
+Real processing time can only be measured once it is running. After the first test deploy, open **Workers > freelancer-os-staging > Metrics** and check CPU time while you use the busiest pages. If errors say "exceeded CPU", fix that before going live.
 
 ## 3. Create the test and production copies
 
@@ -54,7 +65,7 @@ Put `VAPID_PUBLIC_KEY` in `wrangler.jsonc` under that environment, then:
 npm run deploy:staging
 ```
 
-The first deploy creates the two web addresses and their certificates.
+The first deploy creates the two web addresses, their DNS records and a certificate for each one, including the longer `admin.` address. No paid certificate is needed. Open both in a browser and check the padlock before you repeat this for production.
 
 ## 4. Before the first client
 
@@ -72,6 +83,8 @@ npx wrangler secret put RESEND_API_KEY --env production
 Keys are never put in `wrangler.jsonc`, in chat or in a Shortcut. **More > Connections** in the app shows what is still missing.
 
 ### Email: Resend
+
+The free plan allows 100 emails a day and 3,000 a month, counting received ones. The app stops client messages at 80 a day, which leaves room for sign-in codes and replies. You can change that in Settings.
 
 1. Add `samuelmaclar.com` in Resend, with receiving on. Copy the DNS records it gives you into Cloudflare. The domain has no mail records today, so receiving won't replace an existing mailbox.
 2. Add a webhook to `https://freelance.samuelmaclar.com/webhooks/resend` for `email.delivered`, `email.bounced`, `email.failed`, `email.suppressed`, `email.complained` and `email.received`.

@@ -3,6 +3,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import type { App } from "./auth";
 import { UserError } from "./env";
 import { type Row, must } from "./lib/db";
+import type { Upload } from "./domain/files";
 
 type C = Context<App>;
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self' https://checkout.paystack.com; base-uri 'none'; frame-ancestors 'none'";
@@ -50,11 +51,15 @@ export const pdf = (data: Uint8Array | ReadableStream, name: string) =>
 // ---------------------------------------------------------------- project files
 const MAX = 25 * 1024 * 1024;
 const TYPES = /^(image\/(png|jpeg|gif|webp|heic|heif|svg\+xml)|application\/(pdf|zip|x-zip-compressed|msword|vnd\.openxmlformats-officedocument\.[\w.]+|vnd\.ms-(excel|powerpoint)|postscript|illustrator)|text\/(plain|csv)|font\/\w+|video\/(mp4|quicktime))$/;
-export function checkFile(f: unknown): File {
-  if (!(f instanceof File) || !f.size) throw new UserError("Choose a file first.");
-  if (f.size > MAX) throw new UserError("That file is over 25 MB. Send a link to it instead.");
-  if (!TYPES.test(f.type)) throw new UserError("That kind of file can't be uploaded. Use images, PDF, Office files, text, fonts, video or a zip.");
-  return f;
+/** A file sent as the whole request body, so it can be streamed to storage without being held in memory. */
+export function checkUpload(c: C): Upload {
+  const size = Number(c.req.header("content-length")), type = (c.req.header("content-type") ?? "").split(";")[0]!.trim(), body = c.req.raw.body;
+  let name = "";
+  try { name = decodeURIComponent(c.req.header("x-file-name") ?? "").trim().slice(0, 200); } catch { /* handled below */ }
+  if (!body || !size || !name) throw new UserError("Choose a file first.");
+  if (size > MAX) throw new UserError("That file is over 25 MB. Send a link to it instead.");
+  if (!TYPES.test(type)) throw new UserError("That kind of file can't be uploaded. Use images, PDF, Office files, text, fonts, video or a zip.");
+  return { name, type, size, body: body as ReadableStream };
 }
 export async function sendFile(c: C, fileId: string, clientId?: string) {
   const f = clientId

@@ -48,7 +48,7 @@ export interface Settings {
   business: { name: string; address: string; phone: string; email: string; footer: string };
   payTo: { momo: string; bank: string };
   reminders: ReminderPlan;
-  limits: { smsPerMonth: number; smsPartsPerMessage: number; whatsappPerMonth: number; authSmsPerDay: number };
+  limits: { emailPerDay: number; smsPerMonth: number; smsPartsPerMessage: number; whatsappPerMonth: number; authSmsPerDay: number };
   whatsappApproved: string[];
   onboarding: string[];
   handover: string[];
@@ -61,7 +61,7 @@ export const DEFAULTS: Settings = {
   business: { name: "Samuel Maclar", address: "Ghana", phone: "", email: "hello@samuelmaclar.com", footer: "" },
   payTo: { momo: "", bank: "" },
   reminders: { before: [3], after: [1, 7, 14], max: 4 },
-  limits: { smsPerMonth: 200, smsPartsPerMessage: 3, whatsappPerMonth: 200, authSmsPerDay: 30 },
+  limits: { emailPerDay: 80, smsPerMonth: 200, smsPartsPerMessage: 3, whatsappPerMonth: 200, authSmsPerDay: 30 },
   whatsappApproved: [],
   onboarding: [
     "Logo files and brand colours",

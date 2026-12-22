@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { UserError, mode } from "../env";
 import { type Row, all, audit, isUnique, must, one, run, settings } from "../lib/db";
-import { DAY, date, later, money, now, smsParts, text } from "../lib/format";
+import { DAY, date, later, money, now, smsParts, text, today } from "../lib/format";
 import { id, sha256 } from "../lib/crypto";
 import { sendEmail } from "../providers/email";
 import { sendSms, smsReaches } from "../providers/sms";
@@ -169,13 +169,26 @@ export async function cancelMessage(env: Env, mid: string, reason: string, actor
 }
 
 async function overLimit(env: Env, m: Row): Promise<string | null> {
-  if (m.channel === "email") return null;
   const { limits } = await settings(env);
+  // Tells Samuel once, as the count passes four fifths of the limit.
+  const warn = (used: number, add: number, limit: number, what: string) => (used < limit * 0.8 && used + add >= limit * 0.8 ? notify(env, `Most of your ${what} limit is used`, "/settings/connections") : null);
+  if (m.channel === "email") {
+    const sent = (await one<{ n: number }>(env, "SELECT COUNT(*) AS n FROM messages WHERE channel='email' AND by_hand=0 AND sent_at >= ?", today()))!.n;
+    if (sent + 1 > limits.emailPerDay) return `Your limit of ${limits.emailPerDay} emails today is reached. Send it tomorrow, or raise the limit in Settings.`;
+    await warn(sent, 1, limits.emailPerDay, "daily email");
+    return null;
+  }
   const used = (await one<{ n: number }>(env, "SELECT COALESCE(SUM(units),0) AS n FROM messages WHERE channel = ? AND by_hand = 0 AND sent_at >= ?", m.channel, now().slice(0, 7)))!.n;
-  if (m.channel === "whatsapp") return used + 1 > limits.whatsappPerMonth ? `Your limit of ${limits.whatsappPerMonth} WhatsApp messages this month is reached.` : null;
+  if (m.channel === "whatsapp") {
+    if (used + 1 > limits.whatsappPerMonth) return `Your limit of ${limits.whatsappPerMonth} WhatsApp messages this month is reached.`;
+    await warn(used, 1, limits.whatsappPerMonth, "WhatsApp");
+    return null;
+  }
   const { parts } = smsParts(m.body);
   if (parts > limits.smsPartsPerMessage) return `This text is ${parts} SMS long; your limit is ${limits.smsPartsPerMessage}. Shorten it.`;
-  return used + parts > limits.smsPerMonth ? `Your limit of ${limits.smsPerMonth} SMS this month is reached.` : null;
+  if (used + parts > limits.smsPerMonth) return `Your limit of ${limits.smsPerMonth} SMS this month is reached.`;
+  await warn(used, parts, limits.smsPerMonth, "SMS");
+  return null;
 }
 
 async function dispatch(env: Env, m: Row, client: Row) {

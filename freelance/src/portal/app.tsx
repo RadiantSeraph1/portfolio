@@ -2,15 +2,16 @@ import { type Context, Hono } from "hono";
 import type { Child } from "hono/jsx";
 import { type App, codeChannels, currentSession, endSession, ip, peekLink, requestCode, safeNext, verifyCode, verifyLink } from "../auth";
 import { UserError, mode } from "../env";
-import { checkFile, flash, form, go, pdf, sendFile } from "../http";
+import { checkUpload, flash, form, go, pdf, sendFile } from "../http";
 import { type Row as Rec, all, audit, must, one, rateLimit, run, settings } from "../lib/db";
 import { DAY, date, dateTime, money, now, plainMoney, text, today } from "../lib/format";
 import { ACCEPT_STATEMENT, type QuoteContent, SIGN_STATEMENT, accept, decline, loadVersion } from "../domain/documents";
-import { confirmHandover, decideMilestone, loadProject, progress } from "../domain/projects";
+import { confirmHandover, decideMilestone, loadProject, loadProjects, progress } from "../domain/projects";
 import { beginCheckout, itemsTotal, reportPayment, settleCheckout } from "../domain/invoices";
 import { fileSize, storeFile } from "../domain/files";
 import { notify } from "../providers/push";
-import { METHOD, invoicePdf } from "../pdf";
+import { METHOD } from "../pdf";
+import { invoiceCopy } from "../domain/pdfs";
 import { receiptFile } from "../admin/money";
 import { documentFile } from "../admin/work";
 import { Act, Area, Doc, Empty, Flash, Head, Input, Items, List, More, Row, Section, Select, Status, Track, invoiceState } from "../ui/kit";
@@ -95,15 +96,14 @@ portal.post("/logout", async (c) => { await endSession(c); return go(c, "/login"
 const OPEN_DOC = "d.status = 'sent'";
 portal.get("/", async (c) => {
   const k = c.var.client;
-  const [projects, docs, invoices, reviews, handovers] = await Promise.all([
-    all(c.env, "SELECT * FROM projects WHERE client_id=? AND status != 'cancelled' ORDER BY created_at DESC", k.id),
+  const [loaded, docs, invoices, reviews, handovers] = await Promise.all([
+    loadProjects(c.env, "p.client_id=? AND p.status != 'cancelled' ORDER BY p.created_at DESC LIMIT 50", k.id),
     all(c.env, `SELECT d.*, p.name AS project_name FROM documents d JOIN projects p ON p.id=d.project_id WHERE p.client_id=? AND ${OPEN_DOC}`, k.id),
     all(c.env, "SELECT * FROM invoice_view WHERE client_id=? AND status != 'draft' AND number IS NOT NULL ORDER BY status='issued' DESC, issued_at DESC", k.id),
     all(c.env, "SELECT m.*, p.name AS project_name FROM milestones m JOIN projects p ON p.id=m.project_id WHERE p.client_id=? AND p.status='active' AND m.status='submitted'", k.id),
     all(c.env, "SELECT * FROM projects WHERE client_id=? AND status='active' AND handover_ready_at IS NOT NULL AND handover_confirmed_at IS NULL", k.id),
   ]);
   const due = invoices.filter((i) => i.status === "issued"), count = docs.length + due.length + reviews.length + handovers.length;
-  const loaded = await Promise.all(projects.map((p) => loadProject(c.env, p.id, k.id)));
   return page(c, "Your projects", (
     <>
       <Head title={`Hello ${k.name.split(" ")[0]}`} sub={count ? `${count} thing${count > 1 ? "s need" : " needs"} you.` : "Nothing needs you right now."} />
@@ -154,11 +154,11 @@ portal.get("/p/:id", async (c) => {
       {p.milestones.length > 0 && <Section title="Progress"><List>{p.milestones.map((m) => <Row title={m.title} sub={m.detail} status={<Status of={`milestone:${m.status}`} label={m.status === "submitted" ? "Ready for you" : m.status === "changes" ? "Being changed" : undefined} />} />)}</List></Section>}
       {started && <Section title="What I need from you" id="onboarding">
         <p class="sub">Please don't put passwords here. If I need access to an account, invite me to it instead.</p>
-        <ul class="list">{p.onboarding.map((o) => <li><div class="row"><span class="row-main"><span class="row-title">{o.label}</span>{o.answer && <span class="row-sub prose">{o.answer}</span>}</span>{o.done_at && <span class="row-end"><span class="status good">Received</span></span>}</div>{active && <More label={o.done_at ? "Change your answer" : "Answer"}><form method="post" action={`/onboarding/${o.id}`} enctype="multipart/form-data"><Area label="Your answer" name="answer" value={o.answer} rows={3} /><Input label="Or add a file" name="file" type="file" hint="Up to 25 MB" /><button>Send</button></form></More>}</li>)}</ul>
+        <ul class="list">{p.onboarding.map((o) => <li><div class="row"><span class="row-main"><span class="row-title">{o.label}</span>{o.answer && <span class="row-sub prose">{o.answer}</span>}</span>{o.done_at && <span class="row-end"><span class="status good">Received</span></span>}</div>{active && <More label={o.done_at ? "Change your answer" : "Answer"}><form method="post" action={`/onboarding/${o.id}`} data-upload={`/p/${pid}/files`}><Area label="Your answer" name="answer" value={o.answer} rows={3} /><Input label="Or add a file" name="file" type="file" hint="Up to 25 MB" /><button>Send</button></form></More>}</li>)}</ul>
       </Section>}
       {(started || files.length > 0) && <Section title="Files">
         {files.length ? <List>{files.map((f) => <Row href={`/f/${f.id}`} title={f.name} sub={`${f.uploaded_by === "client" ? "From you" : "From Samuel"}, ${date(f.created_at)}, ${fileSize(f.size)}`} />)}</List> : <Empty>No files yet.</Empty>}
-        {active && <More label="Upload a file"><form method="post" action={`/p/${pid}/files`} enctype="multipart/form-data"><Input label="File" name="file" type="file" required hint="Images, PDF, Office files, fonts, video or a zip, up to 25 MB" /><button>Upload</button></form></More>}
+        {active && <More label="Upload a file"><form method="post" action={`/p/${pid}/files`} data-upload={`/p/${pid}/files`}><Input label="File" name="file" type="file" required hint="Images, PDF, Office files, fonts, video or a zip, up to 25 MB" /><button>Upload</button></form></More>}
       </Section>}
       {docs.length > 0 && <Section title="Documents"><List>{docs.map((d) => <Row href={`/d/${d.id}`} title={d.kind === "quote" ? `Quote ${d.number}` : `Service agreement ${d.number}`} sub={d.accepted_at && `${d.kind === "quote" ? "Accepted" : "Signed"} ${date(d.accepted_at)}`} status={d.status === "sent" ? <span class="status wait">{d.kind === "quote" ? "To accept" : "To sign"}</span> : <Status of={`document:${d.status}`} />} />)}</List></Section>}
       {invoices.length > 0 && <Section title="Invoices"><List>{invoices.map((i) => <Row href={`/i/${i.id}`} title={i.number} sub={JSON.parse(i.items)[0].description} value={money(i.balance || i.total)} status={<Status of={invoiceState(i, today())} />} />)}</List></Section>}
@@ -172,17 +172,16 @@ const activeProject = (c: C, pid: string) => must(c.env, "Project", "SELECT * FR
 
 portal.post("/onboarding/:id", async (c) => {
   const o = await must(c.env, "Item", "SELECT k.* FROM checklist k JOIN projects p ON p.id=k.project_id WHERE k.id=? AND k.list='onboarding' AND p.client_id=? AND p.status='active'", c.req.param("id"), c.var.client.id);
-  const f = await form(c), answer = text(f.answer, "Answer", 5000, false), hasFile = f.file instanceof File && f.file.size > 0;
-  if (!answer && !hasFile) throw new UserError("Write an answer or add a file.");
-  if (hasFile) { await rateLimit(c.env, `upload:${c.var.client.id}`, 60, DAY); await storeFile(c.env, o.project_id, "client", checkFile(f.file), `client:${c.var.client.id}`); }
-  await run(c.env, "UPDATE checklist SET answer=?, done_at=? WHERE id=?", [answer, hasFile && `File: ${f.file.name}`].filter(Boolean).join("\n"), now(), o.id);
+  const f = await form(c), answer = text(f.answer, "Answer", 5000, false), file = text(f.uploaded, "File name", 200, false);
+  if (!answer && !file) throw new UserError("Write an answer or add a file.");
+  await run(c.env, "UPDATE checklist SET answer=?, done_at=? WHERE id=?", [answer, file && `File: ${file}`].filter(Boolean).join("\n"), now(), o.id);
   if (!(await one(c.env, "SELECT 1 AS x FROM checklist WHERE project_id=? AND list='onboarding' AND done_at IS NULL", o.project_id))) await notify(c.env, "A client finished onboarding", `/projects/${o.project_id}`);
   return go(c, `/p/${o.project_id}#onboarding`, "Thank you, received.");
 });
 portal.post("/p/:id/files", async (c) => {
   const p = await activeProject(c, c.req.param("id"));
   await rateLimit(c.env, `upload:${c.var.client.id}`, 60, DAY);
-  await storeFile(c.env, p.id, "client", checkFile((await form(c)).file), `client:${c.var.client.id}`);
+  await storeFile(c.env, p.id, "client", checkUpload(c), `client:${c.var.client.id}`);
   await notify(c.env, "A client sent a file", `/projects/${p.id}`);
   return go(c, `/p/${p.id}`, "Uploaded.");
 });
@@ -257,7 +256,7 @@ portal.get("/i/:id", async (c) => {
 });
 portal.post("/i/:id/pay", async (c) => { await rateLimit(c.env, `pay:${c.var.client.id}`, 20, DAY / 24); return go(c, await beginCheckout(c.env, c.req.param("id"), c.var.client.id, (await form(c)).amount)); });
 portal.post("/i/:id/report", async (c) => { await rateLimit(c.env, `report:${c.var.client.id}`, 20, DAY); await reportPayment(c.env, c.req.param("id"), c.var.client.id, await form(c)); return go(c, `/i/${c.req.param("id")}`, "Thank you. I'll confirm it once I see it in my account."); });
-portal.get("/i/:id/pdf", async (c) => { const i = await invoiceFor(c, c.req.param("id")); return pdf(await invoicePdf(c.env, i, c.var.client), i.number); });
+portal.get("/i/:id/pdf", async (c) => { const i = await invoiceFor(c, c.req.param("id")); return pdf(await invoiceCopy(c.env, i, c.var.client), i.number); });
 portal.get("/r/:id", async (c) => receiptFile(c.env, c.req.param("id"), c.var.client.id));
 
 /** Arriving here proves nothing. The payment only counts if Paystack itself says the money was received. */

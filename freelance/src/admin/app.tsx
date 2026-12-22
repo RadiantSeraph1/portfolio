@@ -6,7 +6,7 @@ import { date, dateTime, money } from "../lib/format";
 import { CHANNEL_LABEL, waitingMessages } from "../domain/messages";
 import { totals } from "../domain/invoices";
 import { TEMPLATES, type Purpose } from "../domain/templates";
-import { loadProject, progress, STAGES } from "../domain/projects";
+import { loadProjects, progress, STAGES } from "../domain/projects";
 import { METHOD } from "../pdf";
 import { Doc, Empty, Head, Input, List, Row, Section, Status } from "../ui/kit";
 import { page } from "./shell";
@@ -40,15 +40,14 @@ admin.post("/logout", async (c) => { await endSession(c); return go(c, "/login")
 admin.post("/logout-all", async (c) => { await run(c.env, "DELETE FROM sessions WHERE kind='admin'"); await audit(c.env, "samuel", "signed out everywhere", "session", "admin"); return go(c, "/login"); });
 
 admin.get("/", async (c) => {
-  const [messages, payments, drafts, projects, t, scheduled] = await Promise.all([
+  const [messages, payments, drafts, loaded, t, scheduled] = await Promise.all([
     waitingMessages(c.env),
     all(c.env, "SELECT * FROM payment_view WHERE status='pending' OR unallocated > 0 ORDER BY created_at"),
     all(c.env, "SELECT * FROM invoice_view WHERE status='draft' ORDER BY created_at"),
-    all(c.env, "SELECT id FROM projects WHERE status='active' ORDER BY created_at DESC LIMIT 50"),
+    loadProjects(c.env, "p.status='active' ORDER BY p.created_at DESC LIMIT 50"),
     totals(c.env),
     all(c.env, "SELECT m.*, c.name AS client_name FROM messages m JOIN clients c ON c.id=m.client_id WHERE m.status='approved' ORDER BY m.send_after"),
   ]);
-  const loaded = await Promise.all(projects.map((p) => loadProject(c.env, p.id)));
   const nothing = !messages.length && !payments.length && !drafts.length;
   return page(c, "today", "Today", (
     <>

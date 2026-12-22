@@ -38,7 +38,7 @@ describe("one whole project", () => {
     // Onboarding opens by itself once the deposit is in.
     await approve(admin, (await pendingMessage("onboarding", p.projectId)).id);
     for (const o of await db.all("SELECT id FROM checklist WHERE project_id=? AND list='onboarding'", p.projectId)) await p.client.ok(`/onboarding/${o.id}`, { answer: "Here you go" });
-    await p.client.ok(`/p/${p.projectId}/files`, { file: new File(["logo"], "logo.png", { type: "image/png" }) });
+    await p.client.upload(`/p/${p.projectId}/files`, new File(["logo"], "logo.png", { type: "image/png" }));
 
     // Each milestone: submit, approve, invoice, pay. The first goes through a round of changes.
     const milestones = await db.all("SELECT * FROM milestones WHERE project_id=? ORDER BY position", p.projectId);
@@ -270,7 +270,7 @@ describe("approval", () => {
     await approve(admin, m2);
     const { provider_id } = await db.one("SELECT provider_id FROM messages WHERE id=?", m2);
     const t = String(Math.floor(Date.now() / 1000));
-    const svix = (raw: string) => ({ "svix-id": "evt1", "svix-timestamp": t, "svix-signature": `v1,${createHmac("sha256", Buffer.from("dGVzdHNlY3JldHRlc3RzZWNyZXQ=", "base64")).update(`evt1.${t}.${raw}`).digest("base64")}` });
+    const svix = (raw: string) => ({ "svix-id": "evt1", "svix-timestamp": t, "svix-signature": `v1,${createHmac("sha256", Buffer.from(env.RESEND_WEBHOOK_SECRET!.slice(6), "base64")).update(`evt1.${t}.${raw}`).digest("base64")}` });
     expect((await webhook("resend", { type: "email.bounced", data: { email_id: provider_id } }, svix)).text).toBe("failed");
     expect((await db.one("SELECT status FROM messages WHERE id=?", m2)).status).toBe("failed");
     expect((await webhook("resend", { type: "email.delivered", data: { email_id: provider_id } }, () => ({ "svix-id": "x", "svix-timestamp": t, "svix-signature": "v1,AAAA" }))).status).toBe(401);
@@ -300,7 +300,7 @@ describe("access", () => {
     const [a, b] = [await signedProject(admin, "Client A", "a@example.com"), await signedProject(admin, "Client B", "b@example.com")];
     await paystack("charge.success", { reference: await payAtPaystack(a.client, a.depositId, "2000") });
     const receipt = (await db.one("SELECT r.id FROM receipts r JOIN payments y ON y.id=r.payment_id WHERE y.invoice_id=?", a.depositId)).id;
-    await a.client.ok(`/p/${a.projectId}/files`, { file: new File(["x"], "secret.pdf", { type: "application/pdf" }) });
+    await a.client.upload(`/p/${a.projectId}/files`, new File(["x"], "secret.pdf", { type: "application/pdf" }));
     const file = (await db.one("SELECT id FROM files WHERE project_id=?", a.projectId)).id;
     const milestone = (await db.one("SELECT id FROM milestones WHERE project_id=?", a.projectId)).id, item = (await db.one("SELECT id FROM checklist WHERE project_id=? AND list='onboarding'", a.projectId)).id;
     for (const path of [`/p/${a.projectId}`, `/d/${a.quoteId}`, `/d/${a.agreementId}/pdf`, `/i/${a.depositId}`, `/i/${a.depositId}/pdf`, `/r/${receipt}`, `/f/${file}`]) {
@@ -363,7 +363,7 @@ describe("access", () => {
     const { totp } = await import("../src/lib/crypto");
     await env.DB.prepare("DELETE FROM rate_limits").run();
     await env.DB.prepare("DELETE FROM settings WHERE key='totp-step'").run();
-    const code = await totp(env.ADMIN_TOTP_SECRET, Math.floor(Date.now() / 30000)), good = { email: "owner@example.com", password: "correct horse battery", code };
+    const code = await totp(env.ADMIN_TOTP_SECRET, Math.floor(Date.now() / 30000)), good = { email: "owner@example.com", password: env.TEST_PASSWORD, code };
     const b = new Browser(env.ADMIN_ORIGIN);
     expect((await b.post("/login", { ...good, password: "wrong" })).status).toBe(401);
     expect((await b.post("/login", { ...good, code: "000000" })).status).toBe(401);
