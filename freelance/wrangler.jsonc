@@ -1,0 +1,84 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "freelancer-os-dev",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-22",
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "rules": [{ "type": "Data", "globs": ["**/*.ttf"], "fallthrough": true }],
+  "triggers": { "crons": ["*/10 * * * *"] },
+
+  // Local development and tests. Every provider is a mock, so nothing leaves the machine.
+  "vars": {
+    "ENVIRONMENT": "local",
+    "PORTAL_ORIGIN": "http://localhost:8787",
+    "ADMIN_ORIGIN": "http://admin.localhost:8787",
+    "EMAIL_MODE": "mock",
+    "SMS_MODE": "mock",
+    "WHATSAPP_MODE": "mock",
+    "PAYSTACK_MODE": "mock",
+    "EMAIL_FROM": "Samuel Maclar <hello@samuelmaclar.com>",
+    "SMS_SENDER": "",
+    "SMS_OTP_SENDER": "",
+    "WHATSAPP_PHONE_ID": "",
+    "GRAPH_VERSION": "v27.0",
+    "VAPID_PUBLIC_KEY": ""
+  },
+  "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-dev", "database_id": "local", "migrations_dir": "migrations" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-dev" }],
+
+  "env": {
+    // Separate database, bucket, hosts and Paystack test keys. Messages stay mocked until you choose otherwise.
+    "staging": {
+      "name": "freelancer-os-staging",
+      "routes": [
+        { "pattern": "freelance-test.samuelmaclar.com", "custom_domain": true },
+        { "pattern": "admin.freelance-test.samuelmaclar.com", "custom_domain": true }
+      ],
+      "workers_dev": false,
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "PORTAL_ORIGIN": "https://freelance-test.samuelmaclar.com",
+        "ADMIN_ORIGIN": "https://admin.freelance-test.samuelmaclar.com",
+        "EMAIL_MODE": "mock",
+        "SMS_MODE": "mock",
+        "WHATSAPP_MODE": "mock",
+        "PAYSTACK_MODE": "mock",
+        "EMAIL_FROM": "Samuel Maclar <hello@samuelmaclar.com>",
+        "SMS_SENDER": "",
+        "SMS_OTP_SENDER": "",
+        "WHATSAPP_PHONE_ID": "",
+        "GRAPH_VERSION": "v27.0",
+        "VAPID_PUBLIC_KEY": ""
+      },
+      "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-staging", "database_id": "REPLACE_WITH_STAGING_ID", "migrations_dir": "migrations" }],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-staging" }]
+    },
+    // Providers start "off" and are switched to "live" one at a time. Mock is refused in production.
+    "production": {
+      "name": "freelancer-os",
+      "routes": [
+        { "pattern": "freelance.samuelmaclar.com", "custom_domain": true },
+        { "pattern": "admin.freelance.samuelmaclar.com", "custom_domain": true }
+      ],
+      "workers_dev": false,
+      "vars": {
+        "ENVIRONMENT": "production",
+        "PORTAL_ORIGIN": "https://freelance.samuelmaclar.com",
+        "ADMIN_ORIGIN": "https://admin.freelance.samuelmaclar.com",
+        "EMAIL_MODE": "off",
+        "SMS_MODE": "off",
+        "WHATSAPP_MODE": "off",
+        "PAYSTACK_MODE": "off",
+        "EMAIL_FROM": "Samuel Maclar <hello@samuelmaclar.com>",
+        "SMS_SENDER": "",
+        "SMS_OTP_SENDER": "",
+        "WHATSAPP_PHONE_ID": "",
+        "GRAPH_VERSION": "v27.0",
+        "VAPID_PUBLIC_KEY": ""
+      },
+      "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os", "database_id": "REPLACE_WITH_PRODUCTION_ID", "migrations_dir": "migrations" }],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os" }]
+    }
+  }
+}

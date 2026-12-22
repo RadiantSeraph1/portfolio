@@ -1,0 +1,29 @@
+{
+  "name": "freelancer-os",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "npm run db:local && wrangler dev",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "types": "wrangler types --include-runtime true",
+    "check": "npm run types && tsc --noEmit",
+    "test": "vitest run",
+    "setup:admin": "node scripts/setup-admin.mjs",
+    "deploy:staging": "wrangler d1 migrations apply DB --remote --env staging && wrangler deploy --env staging",
+    "deploy:production": "wrangler d1 migrations apply DB --remote --env production && wrangler deploy --env production"
+  },
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "hono": "^5.0.5",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
