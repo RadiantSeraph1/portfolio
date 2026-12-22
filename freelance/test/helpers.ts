@@ -8,8 +8,19 @@ import { totp } from "../src/lib/crypto";
 import { scheduled } from "../src/cron";
 
 export const env = raw as unknown as Env & { MIGRATIONS: any };
+
+/** The free plan stops a request at 50 database queries. This wraps the database so every test request is counted. */
+export const queries = { most: 0, where: "" };
+async function counted<T>(where: string, work: (e: typeof env) => Promise<T>): Promise<T> {
+  let n = 0;
+  const DB = new Proxy(env.DB, { get: (db, k) =>
+    k === "prepare" ? (sql: string) => { n++; return db.prepare(sql); }
+    : typeof (db as any)[k] === "function" ? (db as any)[k].bind(db) : (db as any)[k] });
+  try { return await work(new Proxy(env, { get: (e, k) => (k === "DB" ? DB : (e as any)[k]) })); }
+  finally { if (n > queries.most) Object.assign(queries, { most: n, where }); }
+}
 export const db = { one: (sql: string, ...a: unknown[]) => one<any>(env, sql, ...a), all: (sql: string, ...a: unknown[]) => all<any>(env, sql, ...a) };
-export const cron = () => scheduled(env);
+export const cron = () => counted("cron", (e) => scheduled(e));
 
 export async function migrate() { await applyD1Migrations(env.DB, env.MIGRATIONS); }
 
@@ -21,8 +32,11 @@ export class Browser {
     const h = new Headers(init.headers);
     if (this.cookies.size) h.set("cookie", [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "));
     const ctx = createExecutionContext();
-    const res = await worker.fetch(new Request(this.origin + path, { redirect: "manual", ...init, headers: h }) as any, env, ctx);
-    await waitOnExecutionContext(ctx);
+    const res = await counted(`${init.method ?? "GET"} ${path}`, async (e) => {
+      const r = await worker.fetch(new Request(this.origin + path, { redirect: "manual", ...init, headers: h }) as any, e, ctx);
+      await waitOnExecutionContext(ctx);
+      return r;
+    });
     for (const c of res.headers.getSetCookie()) {
       const [, k, v] = /^([^=]+)=([^;]*)/.exec(c)!;
       if (v && !/Max-Age=0/i.test(c)) this.cookies.set(k!, v); else this.cookies.delete(k!);
