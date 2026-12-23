@@ -19,7 +19,7 @@ export const Icon: FC<{ name: keyof typeof ICONS }> = ({ name }) => (
   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{raw(ICONS[name])}</svg>
 );
 
-const VERSION = "1";
+const VERSION = "2";
 export const Doc: FC<PropsWithChildren<{ title: string; surface: "admin" | "portal"; body?: string }>> = ({ title, surface, body, children }) => (
   <>
     {raw("<!doctype html>")}
@@ -37,6 +37,7 @@ export const Doc: FC<PropsWithChildren<{ title: string; surface: "admin" | "port
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
         <link rel="preload" href="/fonts/onest.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
         <link rel="stylesheet" href={`/app.css?v=${VERSION}`} />
+        {surface === "admin" && <><link rel="preload" href="/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin="anonymous" /><link rel="stylesheet" href={`/admin.css?v=${VERSION}`} /></>}
         <script src={`/app.js?v=${VERSION}`} defer></script>
       </head>
       <body class={`${surface} ${body ?? ""}`}>{children}</body>
@@ -57,9 +58,26 @@ export const Section: FC<PropsWithChildren<{ title: string; action?: Child; id?:
   <section id={id}><div class="sec-line"><h2>{title}</h2>{action}</div>{children}</section>
 );
 export const List: FC<PropsWithChildren> = ({ children }) => <ul class="list">{children}</ul>;
-export const Row: FC<{ href?: string; title: Child; sub?: Child; value?: Child; status?: Child }> = ({ href, title, sub, value, status }) => {
-  const inner = <><span class="row-main"><span class="row-title">{title}</span>{sub && <span class="row-sub">{sub}</span>}</span>{(value || status) && <span class="row-end">{value && <span class="num">{value}</span>}{status}</span>}</>;
+/** `lead` sits in the left margin: a date, or what to do with the row. */
+export const Row: FC<{ href?: string; lead?: Child; title: Child; sub?: Child; value?: Child; status?: Child }> = ({ href, lead, title, sub, value, status }) => {
+  const inner = <>{lead && <span class="lead">{lead}</span>}<span class="row-main"><span class="row-title">{title}</span>{sub && <span class="row-sub">{sub}</span>}</span>{(value || status) && <span class="row-end">{value && <span class="num">{value}</span>}{status}</span>}</>;
   return <li>{href ? <a class="row" href={href}>{inner}</a> : <div class="row">{inner}</div>}</li>;
+};
+/** A step to tick off. Once done it stays ticked. */
+export const Check: FC<{ to?: string; label: string; done: boolean; title: string; sub?: Child }> = ({ to, label, done, title, sub }) => (
+  <li class={`tick${done ? " done" : ""}`}>
+    {to && !done ? <form method="post" action={to}><button aria-label={`${label}: ${title}`} title={label}><i /></button></form> : <span class="box"><i>{done && <Icon name="check" />}</i></span>}
+    <span class="row-main"><span class="row-title">{title}{done && <span class="sr">, done</span>}</span>{sub && <span class="row-sub prose">{sub}</span>}</span>
+  </li>
+);
+/** A whole section that can be folded away when it isn't the current work. */
+export const Fold: FC<PropsWithChildren<{ title: string; note?: string; id?: string; open: boolean }>> = ({ title, note, id, open, children }) => (
+  <details class="fold" id={id} open={open}><summary><h2>{title}</h2>{note && <span class="status">{note}</span>}</summary>{children}</details>
+);
+/** One amount, large. */
+export const Big: FC<{ amount: number; bad?: boolean }> = ({ amount, bad }) => {
+  const [currency, figure] = money(amount).split(" ") as [string, string], [whole, part] = figure.split(".");
+  return <p class={`big${bad ? " bad" : ""}`}><span>{currency}</span> {whole}<span>.{part}</span></p>;
 };
 export const Empty: FC<PropsWithChildren> = ({ children }) => <p class="empty">{children}</p>;
 

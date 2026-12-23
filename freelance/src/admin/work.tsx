@@ -3,7 +3,7 @@ import { type App } from "../auth";
 import { UserError } from "../env";
 import { checkUpload, form, go, pdf } from "../http";
 import { type Row as Rec, all, audit, isUnique, must, one, run, settings } from "../lib/db";
-import { date, dateTime, money, now, oneOf, parseDate, parseEmail, parseMoney, parsePhone, text, today } from "../lib/format";
+import { date, dateTime, money, now, oneOf, parseDate, parseEmail, parseMoney, parsePhone, shortDate, text, today } from "../lib/format";
 import { id } from "../lib/crypto";
 import { CHANNEL_LABEL, channelsFor, draftMessage } from "../domain/messages";
 import { type AgreementContent, type QuoteContent, finalise, loadVersion, parseQuote, quoteFor, saveDraft } from "../domain/documents";
@@ -13,8 +13,8 @@ import { draftInvoice, itemsTotal, parseItems, totals } from "../domain/invoices
 import { documentCopy } from "../domain/pdfs";
 import { fileSize, storeFile } from "../domain/files";
 import { TEMPLATES } from "../domain/templates";
-import { Act, Area, Empty, Head, Input, ItemEditor, Items, List, More, Row, Section, Select, Status, Track, invoiceState } from "../ui/kit";
-import { page } from "./shell";
+import { Act, Area, Big, Check, Empty, Fold, Head, Input, ItemEditor, Items, List, More, Row, Section, Select, Status, Track, invoiceState } from "../ui/kit";
+import { Jobs, page } from "./shell";
 
 const CHANNELS: [string, string][] = [["email", "Email"], ["whatsapp", "WhatsApp"], ["sms", "SMS"]];
 
@@ -107,7 +107,7 @@ export function work(app: Hono<App>) {
     ));
   });
   app.get("/clients/new", (c) => page(c, "clients", "Add client", (
-    <><Head title="Add client" back={["/clients", "Clients"]} /><form method="post" action="/clients">{clientFields()}<button class="primary">Add client</button></form></>
+    <><Head title="Add client" back={["/clients", "Clients"]} /><form class="page-form" method="post" action="/clients">{clientFields()}<button class="primary">Add client</button></form></>
   )));
   app.post("/clients", async (c) => go(c, `/clients/${await saveClient(c.env, await form(c), "samuel")}`));
 
@@ -126,31 +126,36 @@ export function work(app: Hono<App>) {
     const owed = invoices.reduce((n, i) => n + i.balance, 0);
     return page(c, "clients", k.name, (
       <>
-        <Head title={k.name} back={["/clients", "Clients"]} sub={[k.company, k.status === "prospect" ? "Prospect" : k.status === "archived" ? "Archived" : null, owed ? `Owes ${money(owed)}` : null].filter(Boolean).join(" · ")}>
+        <Head title={k.name} back={["/clients", "Clients"]} sub={[k.company, k.status === "prospect" ? "Prospect" : k.status === "archived" ? "Archived" : null].filter(Boolean).join(" · ")}>
           {channelsFor(k).length > 0 && <Act to={`/clients/${cid}/message`} label="Write message" />}
         </Head>
-        <dl class="facts">
-          <dt>Email</dt><dd>{k.email ? <a href={`mailto:${k.email}`}>{k.email}</a> : "Not added"}</dd>
-          <dt>Phone</dt><dd>{k.phone ? <a href={`tel:${k.phone}`}>{k.phone}</a> : "Not added"}</dd>
-          {k.need && <><dt>Needs</dt><dd class="prose">{k.need}</dd></>}
-          {k.source && <><dt>Came from</dt><dd>{k.source}</dd></>}
-        </dl>
+        <div class="cols">
+        <div>
+        {k.need && <Section title="What they need"><p class="prose">{k.need}</p></Section>}
         <Section title="Projects">
           {projects.length > 0 && <List>{projects.map((p) => <Row href={`/projects/${p.id}`} title={p.name} status={<Status of={`project:${p.status}`} />} />)}</List>}
           <More label={projects.length ? "Start another project" : "Start a project"} open={!projects.length && k.status !== "archived"}>
             <form method="post" action={`/clients/${cid}/projects`}><Input label="Project name" name="name" required hint="Clients see this name on documents and messages, for example “Website redesign”." /><button class="primary">Start project and write quote</button></form>
           </More>
         </Section>
-        {invoices.length > 0 && <Section title="Invoices"><List>{invoices.map((i) => <Row href={`/invoices/${i.id}`} title={i.number ?? "Not issued"} sub={i.project_name} value={money(i.balance || i.total)} status={<Status of={invoiceState(i, today())} />} />)}</List></Section>}
         <Section title="Notes and calls">
           <form method="post" action={`/clients/${cid}/notes`}>
             <Area label="Add a note" name="body" required rows={3} />
             <div class="choices"><label><input type="radio" name="kind" value="call" checked />Call</label><label><input type="radio" name="kind" value="note" />Note</label></div>
             <button>Save</button>
           </form>
-          {notes.length > 0 && <List>{notes.map((n) => <Row title={<span class="prose">{n.body}</span>} sub={`${n.kind === "call" ? "Call" : n.kind === "reply" ? "From client" : "Note"}, ${dateTime(n.created_at)}`} />)}</List>}
+          {notes.length > 0 && <List>{notes.map((n) => <Row lead={shortDate(n.created_at)} title={<span class="prose">{n.body}</span>} sub={`${n.kind === "call" ? "Call" : n.kind === "reply" ? "From client" : "Note"}, ${n.created_at.slice(11, 16)}`} />)}</List>}
         </Section>
-        {messages.length > 0 && <Section title="Messages"><List>{messages.map((m) => <Row href={`/messages/${m.id}`} title={TEMPLATES[m.purpose as "custom"].label} sub={`${CHANNEL_LABEL[m.channel as "email"]}, ${date(m.created_at)}`} status={<Status of={`message:${m.status}`} />} />)}</List></Section>}
+        {messages.length > 0 && <Section title="Messages"><List>{messages.map((m) => <Row href={`/messages/${m.id}`} lead={shortDate(m.created_at)} title={TEMPLATES[m.purpose as "custom"].label} sub={CHANNEL_LABEL[m.channel as "email"]} status={<Status of={`message:${m.status}`} />} />)}</List></Section>}
+        </div>
+        <aside>
+        {invoices.length > 0 && <section><h2>{owed ? "Owes you" : "Owes nothing"}</h2>{owed > 0 && <Big amount={owed} />}</section>}
+        <Section title="Contact"><dl class="facts">
+          <dt>Email</dt><dd>{k.email ? <a href={`mailto:${k.email}`}>{k.email}</a> : "Not added"}</dd>
+          <dt>Phone</dt><dd>{k.phone ? <a href={`tel:${k.phone}`}>{k.phone}</a> : "Not added"}</dd>
+          {k.source && <><dt>Came from</dt><dd>{k.source}</dd></>}
+        </dl></Section>
+        {invoices.length > 0 && <Section title="Invoices"><List>{invoices.map((i) => <Row href={`/invoices/${i.id}`} title={i.number ?? "Not issued"} sub={i.project_name} value={money(i.balance || i.total)} status={<Status of={invoiceState(i, today())} />} />)}</List></Section>}
         <Section title="Payment reminders">
           <p class="sub">{k.reminders_paused ? "Paused. No reminders are being written for this client." : `Written for your approval ${plan.before.length ? `${plan.before.join(", ")} days before and ` : ""}${plan.after.join(", ") || "0"} days after the due date, at most ${plan.max} per invoice.`}</p>
           <div class="stack"><Act to={`/clients/${cid}/reminders/pause`} label={k.reminders_paused ? "Resume reminders" : "Pause reminders"} /></div>
@@ -174,6 +179,8 @@ export function work(app: Hono<App>) {
           </More>
           <div class="stack"><Act to={`/clients/${cid}/archive`} label={k.status === "archived" ? "Bring back from archive" : "Archive client"} confirm={k.status === "archived" ? undefined : "Archive this client? They will be signed out and reminders will stop."} /></div>
         </Section>
+        </aside>
+        </div>
       </>
     ));
   });
@@ -238,9 +245,7 @@ export function work(app: Hono<App>) {
     return page(c, "projects", "Projects", (
       <>
         <Head title="Projects" />
-        {open.length ? open.map((p) => { const s = progress(p); return (
-          <section><div class="sec-line"><h2><a href={`/projects/${p.project.id}`}>{p.project.name}</a></h2><span class="status">{p.project.client_name}</span></div><Track {...s} stopped={p.project.status === "on_hold" ? "On hold" : undefined} /></section>
-        ); }) : <Empty>No open projects. Start one from a <a href="/clients">client's page</a>.</Empty>}
+        {open.length ? <Jobs projects={open} /> : <Empty>No open projects. Start one from a <a href="/clients">client's page</a>.</Empty>}
         {closed.length > 0 && <Section title="Finished and cancelled"><List>{closed.map((p) => <Row href={`/projects/${p.id}`} title={p.name} sub={p.client_name} status={<Status of={`project:${p.status}`} />} />)}</List></Section>}
       </>
     ));
@@ -254,17 +259,18 @@ export function work(app: Hono<App>) {
       all(c.env, "SELECT * FROM costs WHERE project_id=? ORDER BY spent_on DESC", pid),
       one<{ n: number }>(c.env, "SELECT COALESCE(SUM(y.amount - y.refunded),0) AS n FROM payment_view y JOIN invoices i ON i.id=y.invoice_id WHERE i.project_id=? AND y.status='confirmed'", pid),
     ]);
-    const next = nextStep(p, waiting ?? undefined), s = p.project.status, live = s === "active" || s === "on_hold";
+    const next = nextStep(p, waiting ?? undefined), s = p.project.status, live = s === "active" || s === "on_hold", stage = progress(p).stage;
+    const count = (l: Rec[]) => `${l.filter((x) => x.done_at).length} of ${l.length}`;
     const docRow = (d: Rec | undefined, label: string) => d && <Row href={`/documents/${d.id}`} title={label} sub={d.accepted_at ? `Accepted ${date(d.accepted_at)}` : d.number} status={<Status of={`document:${d.status}`} />} />;
     return page(c, "projects", p.project.name, (
       <>
         <Head title={p.project.name} back={["/projects", "Projects"]} sub={<a href={`/clients/${p.project.client_id}`}>{p.project.client_name}</a>} />
         <Track {...progress(p)} stopped={s === "cancelled" ? "Cancelled" : s === "on_hold" ? "On hold" : undefined} />
         {next && <div class="next"><p><strong>{next.title}</strong>{next.detail}</p>{next.href ? <a class="button primary" href={next.href}>{next.label}</a> : <Act to={next.post!} label={next.label} kind="primary" />}</div>}
-        {s === "cancelled" && held!.n > 0 && <div class="next"><p><strong>You received {money(held!.n)} on this project</strong>If you owe any of it back, record the refund on the payment so your totals stay right.</p><a class="button" href="/money">See payments</a></div>}
+        {s === "cancelled" && held!.n > 0 && <div class="next quiet"><p><strong>You received {money(held!.n)} on this project</strong>If you owe any of it back, record the refund on the payment so your totals stay right.</p><a class="button" href="/money">See payments</a></div>}
 
-        <Section title="Documents">{p.quote || p.agreement ? <List>{docRow(p.quote, "Quote")}{docRow(p.agreement, "Service agreement")}</List> : <Empty>The quote comes first.</Empty>}</Section>
-
+        <div class="cols">
+        <div>
         <Section title="Milestones" id="milestones">
           {p.milestones.length ? <List>{p.milestones.map((m) => (
             <li><div class="row"><span class="row-main"><span class="row-title">{m.title}</span><span class="row-sub">{m.detail}</span>{m.feedback && <span class="row-sub">Client: “{m.feedback}”</span>}</span><span class="row-end"><span class="num">{money(m.amount)}</span><Status of={`milestone:${m.status}`} /></span></div>
@@ -272,18 +278,28 @@ export function work(app: Hono<App>) {
             </li>))}</List> : <Empty>Filled in from the payment schedule once the agreement is signed.</Empty>}
         </Section>
 
-        <Section title="Onboarding" id="onboarding">
-          <List>{p.onboarding.map((o) => <Row title={o.label} sub={o.answer && <span class="prose">{o.answer}</span>} status={o.done_at ? <span class="status good">Received</span> : live ? <Act to={`/checklist/${o.id}/toggle`} label="Mark received" /> : undefined} />)}</List>
+        <Fold title="Onboarding" id="onboarding" note={count(p.onboarding)} open={live && stage <= 3}>
+          <ul class="ticks">{p.onboarding.map((o) => <Check to={live ? `/checklist/${o.id}/toggle` : undefined} label="Mark received" done={!!o.done_at} title={o.label} sub={o.answer} />)}</ul>
           {live && <More label="Ask for something else"><form method="post" action={`/projects/${pid}/checklist`}><input type="hidden" name="list" value="onboarding" /><Input label="What you need" name="label" required /><button>Add to list</button></form></More>}
-        </Section>
+        </Fold>
 
         <Section title="Files">
-          {p.files.length ? <List>{p.files.map((f) => <Row href={`/files/${f.id}`} title={f.name} sub={`${f.uploaded_by === "client" ? "From client" : "From you"}, ${date(f.created_at)}, ${fileSize(f.size)}`} />)}</List> : <Empty>No files yet. Anything you add here can be downloaded by the client.</Empty>}
+          {p.files.length ? <List>{p.files.map((f) => <Row href={`/files/${f.id}`} lead={shortDate(f.created_at)} title={f.name} sub={`${f.uploaded_by === "client" ? "From client" : "From you"}, ${fileSize(f.size)}`} />)}</List> : <Empty>No files yet. Anything you add here can be downloaded by the client.</Empty>}
           <More label="Share a file with the client"><form method="post" action={`/projects/${pid}/files`} data-upload={`/projects/${pid}/files`}><Input label="File" name="file" type="file" required hint="Up to 25 MB" /><button>Upload</button></form></More>
         </Section>
 
+        <Fold title="Handover" id="handover" note={count(p.handover)} open={live && stage >= 5}>
+          <ul class="ticks">{p.handover.map((h) => <Check to={live ? `/checklist/${h.id}/toggle` : undefined} label="Mark done" done={!!h.done_at} title={h.label} sub={h.answer} />)}</ul>
+          {p.project.handover_confirmed_at ? <p class="sub">The client confirmed receipt on {dateTime(p.project.handover_confirmed_at)}.</p> : s === "active" && <>
+            <More label="Add to the list"><form method="post" action={`/projects/${pid}/checklist`}><input type="hidden" name="list" value="handover" /><Input label="Item" name="label" required /><Input label="Detail the client should have" name="answer" hint="For example the hosting provider and the email the account uses. Never a password." /><button>Add to list</button></form></More>
+            {!p.project.handover_ready_at && progress(p).stage >= 6 && <Act to={`/projects/${pid}/handover`} label="Ready: write handover message" kind="primary" />}</>}
+        </Fold>
+
+        </div>
+        <aside>
         <Section title="Money">
-          <dl class="figures"><div><dt>Invoiced</dt><dd>{money(t.invoiced)}</dd></div><div><dt>Collected</dt><dd>{money(t.collected)}</dd></div><div><dt>Outstanding</dt><dd class={t.overdue ? "bad" : ""}>{money(t.outstanding)}</dd></div><div><dt>Costs</dt><dd>{money(t.costs + t.fees)}</dd></div></dl>
+          <h3>{t.outstanding || !t.collected ? "Still owed" : "Paid in full so far"}</h3><Big amount={t.outstanding || t.collected - t.refunded} bad={t.overdue > 0} />
+          <dl class="ledger"><dt>Invoiced</dt><dd>{money(t.invoiced)}</dd><dt>Collected</dt><dd>{money(t.collected)}</dd>{t.refunded > 0 && <><dt>Refunded</dt><dd>{money(-t.refunded)}</dd></>}<dt>Costs and fees</dt><dd>{money(t.costs + t.fees)}</dd></dl>
           {p.invoices.length > 0 && <List>{p.invoices.map((i) => <Row href={`/invoices/${i.id}`} title={i.number ?? "Not issued"} sub={JSON.parse(i.items)[0].description} value={money(i.total)} status={<Status of={invoiceState(i, today())} />} />)}</List>}
           {live && <More label="Bill domain, hosting or extra work"><form method="post" action={`/projects/${pid}/invoice`}><ItemEditor items={[]} /><Input label="Days to pay" name="due_days" value="7" inputmode="numeric" /><button class="primary">Draft invoice</button></form></More>}
           <More label={costs.length ? `Costs: ${money(t.costs)}` : "Record a cost"}>
@@ -292,12 +308,7 @@ export function work(app: Hono<App>) {
           </More>
         </Section>
 
-        <Section title="Handover" id="handover">
-          <List>{p.handover.map((h) => <Row title={h.label} sub={h.answer} status={h.done_at ? <span class="status good">Done</span> : live ? <Act to={`/checklist/${h.id}/toggle`} label="Done" /> : undefined} />)}</List>
-          {p.project.handover_confirmed_at ? <p class="sub">The client confirmed receipt on {dateTime(p.project.handover_confirmed_at)}.</p> : s === "active" && <>
-            <More label="Add to the list"><form method="post" action={`/projects/${pid}/checklist`}><input type="hidden" name="list" value="handover" /><Input label="Item" name="label" required /><Input label="Detail the client should have" name="answer" hint="For example the hosting provider and the email the account uses. Never a password." /><button>Add to list</button></form></More>
-            {!p.project.handover_ready_at && progress(p).stage >= 6 && <Act to={`/projects/${pid}/handover`} label="Ready: write handover message" kind="primary" />}</>}
-        </Section>
+        <Section title="Documents">{p.quote || p.agreement ? <List>{docRow(p.quote, "Quote")}{docRow(p.agreement, "Service agreement")}</List> : <Empty>The quote comes first.</Empty>}</Section>
 
         <Section title="Maintenance">
           {p.plans.length > 0 && <List>{p.plans.map((m) => <Row title={m.description} sub={m.status === "active" ? `Next invoice period ${date(m.next_on)}${m.ends_on ? `, ends ${date(m.ends_on)}` : ""}` : `Ended ${date(m.ends_on)}`} value={`${money(m.amount)} ${m.interval === "annual" ? "a year" : "a month"}`} status={m.status === "active" ? <Act to={`/plans/${m.id}/end`} label="End" confirm="End this plan? No more invoices will be drafted. Invoices already issued stay." /> : <span class="status">Ended</span>} />)}</List>}
@@ -306,6 +317,8 @@ export function work(app: Hono<App>) {
 
         {live && <Section title="Project status"><div class="stack"><Act to={`/projects/${pid}/hold`} label={s === "on_hold" ? "Resume project" : "Put on hold"} /></div>
           <More label="Cancel this project"><form method="post" action={`/projects/${pid}/cancel`} data-confirm="Cancel this project? Unpaid invoices will be voided and all messages stopped."><p class="sub">Unpaid invoices are voided, waiting messages are stopped and maintenance ends. Money already received stays on your books.</p><Input label="Reason" name="reason" required /><button class="danger">Cancel project</button></form></More></Section>}
+        </aside>
+        </div>
       </>
     ));
   });
@@ -365,7 +378,8 @@ export function work(app: Hono<App>) {
         return page(c, "projects", name, (
           <>
             <Head title={`Quote for ${d.project_name}`} back={back} sub={d.client_name} />
-            <form method="post" action={`/documents/${did}`}>
+            <form class="cols" method="post" action={`/documents/${did}`}>
+              <div>
               <Area label="What you will do" name="summary" value={q.summary} required hint="Written for the client. Say what they get, and in what order." rows={6} />
               <ItemEditor items={q.items} />
               <fieldset class="rows" data-rows="stages">
@@ -380,9 +394,12 @@ export function work(app: Hono<App>) {
                   </div>))}
                 <div class="rows-foot"><button type="button" data-add>Add payment</button><output data-total></output></div>
               </fieldset>
+              </div>
+              <aside>
               <Area label="Not included" name="excluded" value={q.excluded} hint="Optional. Clear limits now save arguments later." />
               <Input label="Valid until" name="valid_until" type="date" value={q.validUntil} required />
               <div class="stack"><button class="primary" name="then" value="finalise">Finish and write message</button><button name="then" value="save">Save draft</button></div>
+              </aside>
             </form>
           </>
         ));
@@ -392,7 +409,7 @@ export function work(app: Hono<App>) {
         <>
           <Head title={`Agreement for ${d.project_name}`} back={back} sub={`Filled in from quote ${a.quoteNumber}. The work, price and payments match what the client accepted.`} />
           {!reviewed && <p class="flash bad">These are starter terms, not legal advice. Have them checked, then mark them as reviewed in <a href="/settings/terms">Settings</a>. Agreements can't be sent until then.</p>}
-          <form method="post" action={`/documents/${did}`}>
+          <form class="page-form" method="post" action={`/documents/${did}`}>
             <Input label="Client's name in the agreement" name="client" value={a.client} required hint="Use the registered business name if they have one." />
             <Area label="Terms for this project" name="terms" value={a.terms} required rows={16} />
             <div class="stack"><button class="primary" name="then" value="finalise">Finish and write message</button><button name="then" value="save">Save draft</button></div>
@@ -407,13 +424,20 @@ export function work(app: Hono<App>) {
       <>
         <Head title={`${name} ${d.number}`} back={back} sub={<><Status of={`document:${d.status}`} />, version {v.version}</>}><a class="button" href={`/documents/${did}/pdf`}>PDF</a>{msg ? <a class="button primary" href={`/messages/${msg.id}`}>Read and approve message</a> : ["ready", "sent"].includes(d.status) && <Act to={`/documents/${did}/message`} label="Write message" />}</Head>
         {d.status === "declined" && <p class="flash bad">Declined: {d.decline_reason}</p>}
-        {sig && <dl class="facts"><dt>{quote ? "Accepted by" : "Signed by"}</dt><dd>{sig.signer_name}</dd><dt>Signed in as</dt><dd>{sig.signer_contact}</dd><dt>When</dt><dd>{dateTime(sig.accepted_at)} UTC</dd><dt>Statement</dt><dd>{sig.statement}</dd><dt>Fingerprint</dt><dd><code>{sig.sha256}</code></dd></dl>}
+        <div class="cols">
+        <article class="sheet">
         <Section title="What I will do"><p class="prose">{q.summary}</p></Section>
         <Section title="Price"><Items items={q.items} total={itemsTotal(q.items)} /></Section>
         <Section title="Payment schedule"><List>{q.schedule.map((s) => <Row title={s.title} sub={s.detail} value={money(s.amount)} />)}</List></Section>
         {q.excluded && <Section title="Not included"><p class="prose">{q.excluded}</p></Section>}
         {!quote && <Section title="Terms"><p class="prose">{content.terms}</p></Section>}
+        </article>
+        <aside>
+        <section><h2>Total</h2><Big amount={itemsTotal(q.items)} /></section>
+        {sig && <Section title={quote ? "Accepted" : "Signed"}><dl class="facts"><dt>{quote ? "Accepted by" : "Signed by"}</dt><dd>{sig.signer_name}</dd><dt>Signed in as</dt><dd>{sig.signer_contact}</dd><dt>When</dt><dd>{dateTime(sig.accepted_at)} UTC</dd><dt>Statement</dt><dd>{sig.statement}</dd><dt>Fingerprint</dt><dd><code>{sig.sha256}</code></dd></dl></Section>}
         {["ready", "sent", "declined"].includes(d.status) && <Section title="Change it"><p class="sub">Changing it withdraws this version. The client will need the new one.</p><div class="stack"><Act to={`/documents/${did}/reopen`} label="Make a new version" /></div></Section>}
+        </aside>
+        </div>
       </>
     ));
   });

@@ -3,7 +3,7 @@ import type { App } from "../auth";
 import { type Env, UserError, mode } from "../env";
 import { form, go } from "../http";
 import { all, audit, one, run, saveSetting, settings } from "../lib/db";
-import { DAY, date, dateTime, later, now, text, today } from "../lib/format";
+import { DAY, date, dateTime, later, now, text, today, shortDate } from "../lib/format";
 import { id, sha256, token } from "../lib/crypto";
 import { CAPS, parsePlan } from "../domain/reminders";
 import { TEMPLATES, type Purpose, metaText } from "../domain/templates";
@@ -31,23 +31,29 @@ function connections(env: Env): [string, string, string[]][] {
 export function settingsRoutes(app: Hono<App>) {
   app.get("/more", (c) => page(c, "more", "More", (
     <><Head title="More" />
-      <List>
-        <Row href="/messages" title="Messages" sub="Everything written, sent and stopped" />
-        <Row href="/settings/phone" title="Phone alerts" sub="Get told when something needs you" />
-        <Row href="/settings/shortcuts" title="Apple Shortcuts" sub="Keys and step-by-step recipes" />
-        <Row href="/settings" title="Business details, reminders and limits" />
-        <Row href="/settings/terms" title="Agreement terms" />
-        <Row href="/settings/connections" title="Connections" sub="Email, payments, SMS and WhatsApp" />
-        <Row href="/activity" title="Activity log" />
-      </List>
-      <div class="stack"><Act to="/logout" label="Sign out" /><Act to="/logout-all" label="Sign out on all my devices" /></div></>
+      <div class="split">
+        <Section title="Records"><List>
+          <Row href="/messages" title="Messages" sub="Everything written, sent and stopped" />
+          <Row href="/activity" title="Activity log" sub="Who did what, and when" />
+        </List></Section>
+        <Section title="How you work"><List>
+          <Row href="/settings" title="Business details, reminders and limits" sub="What clients see, when reminders are written, what you can spend" />
+          <Row href="/settings/terms" title="Agreement terms" sub="The standard wording in new agreements" />
+        </List></Section>
+        <Section title="Phone and services"><List>
+          <Row href="/settings/phone" title="Phone alerts" sub="Get told when something needs you" />
+          <Row href="/settings/shortcuts" title="Apple Shortcuts" sub="Keys and step-by-step recipes" />
+          <Row href="/settings/connections" title="Connections" sub="Email, payments, SMS and WhatsApp" />
+        </List></Section>
+        <Section title="Sign out"><div class="stack"><Act to="/logout" label="Sign out" /><Act to="/logout-all" label="Sign out on all my devices" /></div></Section>
+      </div></>
   )));
 
   app.get("/settings", async (c) => {
     const s = await settings(c.env);
     return page(c, "more", "Settings", (
       <><Head title="Business details, reminders and limits" back={["/more", "More"]} />
-        <form method="post" action="/settings">
+        <form class="split" method="post" action="/settings">
           <Section title="On your invoices and documents">
             <div class="pair"><Input label="Name" name="name" value={s.business.name} required /><Input label="Reply-to email" name="email" type="email" value={s.business.email} required /><Input label="Phone" name="phone" value={s.business.phone} /><Input label="Address" name="address" value={s.business.address} /></div>
             <Area label="Mobile money details" name="momo" value={s.payTo.momo} rows={2} hint="Number, network and the name on the account. Clients see this when paying." />
@@ -65,7 +71,7 @@ export function settingsRoutes(app: Hono<App>) {
             <Area label="Onboarding: what you ask clients for" name="onboarding" value={s.onboarding.join("\n")} rows={6} hint="One per line" />
             <Area label="Handover checklist" name="handover" value={s.handover.join("\n")} rows={6} hint="One per line" />
           </Section>
-          <button class="primary">Save</button>
+          <button class="primary">Save settings</button>
         </form></>
     ));
   });
@@ -88,7 +94,7 @@ export function settingsRoutes(app: Hono<App>) {
     const s = await settings(c.env);
     return page(c, "more", "Agreement terms", (
       <><Head title="Agreement terms" back={["/more", "More"]} sub="Copied into each new agreement, where you can still adjust them for the project. Agreements already sent or signed don't change." />
-        <form method="post" action="/settings/terms">
+        <form class="page-form" method="post" action="/settings/terms">
           <Area label="Standard terms" name="terms" value={s.terms} rows={20} required />
           <label class="check"><input type="checkbox" name="reviewed" value="yes" checked={s.termsReviewed} /><span>A qualified person has reviewed these terms for Ghana. The starter text is not legal advice, and agreements can't be sent until you tick this.</span></label>
           <button class="primary">Save terms</button>
@@ -164,7 +170,7 @@ export function settingsRoutes(app: Hono<App>) {
 
   app.get("/activity", async (c) => {
     const rows = await all(c.env, `SELECT a.*, c.name AS who FROM audit_log a LEFT JOIN clients c ON a.actor = 'client:' || c.id ORDER BY a.id DESC LIMIT 200`);
-    return page(c, "more", "Activity log", <><Head title="Activity log" back={["/more", "More"]} sub="The latest 200 events. Entries can't be changed or removed." /><List>{rows.map((r) => <Row title={r.action[0].toUpperCase() + r.action.slice(1)} sub={[r.who ?? (r.actor === "samuel" ? "You" : r.actor), dateTime(r.at), r.detail].filter(Boolean).join(", ")} />)}</List></>);
+    return page(c, "more", "Activity log", <><Head title="Activity log" back={["/more", "More"]} sub="The latest 200 events. Entries can't be changed or removed." /><List>{rows.map((r) => <Row lead={<>{shortDate(r.at)} <span>{r.at.slice(11, 16)}</span></>} title={r.action[0].toUpperCase() + r.action.slice(1)} sub={[r.who ?? (r.actor === "samuel" ? "You" : r.actor), r.detail].filter(Boolean).join(", ")} />)}</List></>);
   });
 }
 

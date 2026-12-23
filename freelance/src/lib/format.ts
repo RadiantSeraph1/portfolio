@@ -33,6 +33,10 @@ export function parseDate(input: unknown, label = "Date") {
 }
 const dateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export const date = (iso: string) => dateFmt.format(new Date(iso.length === 10 ? iso + "T00:00:00Z" : iso));
+const shortFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+/** "29 Dec" this year, "29 Dec 2025" otherwise. */
+export const shortDate = (iso: string) => (iso.slice(0, 4) === today().slice(0, 4) ? shortFmt.format(new Date(iso)) : date(iso));
+export const longDate = (iso: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(iso));
 export const dateTime = (iso: string) => `${date(iso)}, ${iso.slice(11, 16)}`;
 
 /** Accepts 024 123 4567, 233241234567 or +233 24 123 4567 and returns E.164. */
