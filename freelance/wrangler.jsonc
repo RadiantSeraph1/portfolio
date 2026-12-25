@@ -56,7 +56,7 @@
         "VAPID_PUBLIC_KEY": ""
       },
       "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
-      "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-staging", "database_id": "REPLACE_WITH_STAGING_ID", "migrations_dir": "migrations" }],
+      "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-staging", "database_id": "e761ce58-b1bd-4f1b-a032-cb7e4d4264ce", "migrations_dir": "migrations" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-staging" }]
     },
     // Providers start "off" and are switched to "live" one at a time. Mock is refused in production.
