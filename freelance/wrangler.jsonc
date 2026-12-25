@@ -53,7 +53,7 @@
         "SMS_OTP_SENDER": "",
         "WHATSAPP_PHONE_ID": "",
         "GRAPH_VERSION": "v27.0",
-        "VAPID_PUBLIC_KEY": ""
+        "VAPID_PUBLIC_KEY": "BBmhmPGtctp36hnmYCYMq4Lxi_AQgW3dfadrkk-dyvBNPn4WYT1ssBRv4RtSPoSduKrxcsYd66UolJrEnzk2fzQ"
       },
       "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
       "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-staging", "database_id": "e761ce58-b1bd-4f1b-a032-cb7e4d4264ce", "migrations_dir": "migrations" }],
