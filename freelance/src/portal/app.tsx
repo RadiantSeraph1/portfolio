@@ -4,13 +4,12 @@ import { type App, codeChannels, currentSession, endSession, ip, peekLink, reque
 import { UserError, mode } from "../env";
 import { checkUpload, flash, form, go, pdf, sendFile } from "../http";
 import { type Row as Rec, all, audit, must, one, rateLimit, run, settings } from "../lib/db";
-import { DAY, date, dateTime, money, now, plainMoney, text, today } from "../lib/format";
+import { METHOD, DAY, date, dateTime, money, now, plainMoney, text, today } from "../lib/format";
 import { ACCEPT_STATEMENT, type QuoteContent, SIGN_STATEMENT, accept, decline, loadVersion } from "../domain/documents";
 import { type Ask, type Project, asks, confirmHandover, decideMilestone, invoiceAsk, loadProject, loadProjects, progress } from "../domain/projects";
 import { beginCheckout, itemsTotal, reportPayment, settleCheckout } from "../domain/invoices";
 import { fileSize, storeFile } from "../domain/files";
 import { notify } from "../providers/push";
-import { METHOD } from "../pdf";
 import { invoiceCopy } from "../domain/pdfs";
 import { receiptFile } from "../admin/money";
 import { documentFile } from "../admin/work";

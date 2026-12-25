@@ -1,7 +1,7 @@
 import { applyD1Migrations, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env as raw } from "cloudflare:workers";
 import { createHmac } from "node:crypto";
-import worker from "../src/index";
+import { serve } from "../src/site";
 import type { Env } from "../src/env";
 import { one, all, saveSetting } from "../src/lib/db";
 import { totp } from "../src/lib/crypto";
@@ -34,7 +34,7 @@ export class Browser {
     if (this.cookies.size) h.set("cookie", [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; "));
     const ctx = createExecutionContext();
     const { result: res } = await counted(`${init.method ?? "GET"} ${path}`, async (e) => {
-      const r = await worker.fetch(new Request(this.origin + path, { redirect: "manual", ...init, headers: h }) as any, e, ctx);
+      const r = await serve(new Request(this.origin + path, { redirect: "manual", ...init, headers: h }), e, ctx);
       await waitOnExecutionContext(ctx);
       return r;
     });

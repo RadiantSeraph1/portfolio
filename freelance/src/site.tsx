@@ -6,7 +6,6 @@ import { admin } from "./admin/app";
 import { portal } from "./portal/app";
 import { api } from "./api";
 import { webhooks } from "./webhooks";
-import { heavy } from "./heavy";
 import { Doc, Head } from "./ui/kit";
 
 function site(surface: "admin" | "portal") {
@@ -31,16 +30,10 @@ function site(surface: "admin" | "portal") {
 const adminSite = site("admin").route("/api", api).use(sameOrigin).route("/", admin);
 const portalSite = site("portal").route("/webhooks", webhooks).use(sameOrigin).route("/", portal);
 
-export { Heavy } from "./heavy";
-export default {
-  async fetch(request, env, ctx) {
-    // Each hostname gets only its own app; anything else gets nothing.
-    const { host } = new URL(request.url);
-    if (host === new URL(env.ADMIN_ORIGIN).host) return adminSite.fetch(request, env, ctx);
-    if (host === new URL(env.PORTAL_ORIGIN).host) return portalSite.fetch(request, env, ctx);
-    return new Response("Not found", { status: 404 });
-  },
-  async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(heavy(env).tick());
-  },
-} satisfies ExportedHandler<Env>;
+/** Each hostname gets only its own app; anything else gets nothing. Runs inside the Durable Object: see heavy.ts. */
+export function serve(request: Request, env: Env, ctx: ExecutionContext) {
+  const { host } = new URL(request.url);
+  if (host === new URL(env.ADMIN_ORIGIN).host) return adminSite.fetch(request, env, ctx);
+  if (host === new URL(env.PORTAL_ORIGIN).host) return portalSite.fetch(request, env, ctx);
+  return new Response("Not found", { status: 404 });
+}

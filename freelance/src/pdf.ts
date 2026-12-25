@@ -4,7 +4,7 @@ import regular from "../fonts/Onest-400.ttf";
 import semibold from "../fonts/Onest-600.ttf";
 import type { Env } from "./env";
 import { type Row, settings } from "./lib/db";
-import { date, dateTime, money } from "./lib/format";
+import { METHOD, date, dateTime, money } from "./lib/format";
 import type { AgreementContent, QuoteContent } from "./domain/documents";
 import { type Item, itemsTotal } from "./domain/invoices";
 
@@ -166,7 +166,6 @@ export async function invoicePdf(env: Env, inv: Row, client: Row) {
   return s.bytes();
 }
 
-export const METHOD: Record<string, string> = { paystack: "Paystack", momo: "Mobile money", bank: "Bank transfer" };
 export async function receiptPdf(env: Env, r: Row, client: Row) {
   const s = await open(env, "Receipt", r.number, [client.name, client.company], [["Received", date(r.confirmed_at)], ["Method", METHOD[r.method]!]]);
   s.rule();

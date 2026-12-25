@@ -76,3 +76,5 @@ export function smsParts(s: string) {
   }
   return { parts: n <= 160 ? 1 : Math.ceil(n / 153), chars: n, unicode: false };
 }
+
+export const METHOD: Record<string, string> = { paystack: "Paystack", momo: "Mobile money", bank: "Bank transfer" };

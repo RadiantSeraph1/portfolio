@@ -1,14 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "freelancer-os-dev",
-  "main": "src/index.tsx",
+  "main": "src/index.ts",
   "compatibility_date": "2026-12-22",
   "observability": { "enabled": true, "traces": { "enabled": true } },
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "rules": [{ "type": "Data", "globs": ["**/*.ttf"], "fallthrough": true }],
   "triggers": { "crons": ["* * * * *"] },
-  // Runs the Worker near the database instead of near the visitor: pages make several queries each.
-  "placement": { "mode": "smart" },
   "exports": { "Heavy": { "type": "durable-object", "storage": "sqlite" } },
 
   // Local development and tests. Every provider is a mock, so nothing leaves the machine.

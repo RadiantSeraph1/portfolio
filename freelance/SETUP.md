@@ -36,12 +36,14 @@ How it fits the free plan:
 
 | Free limit | What the app does |
 |---|---|
-| 10 ms of processing per request | Password checks, PDFs and scheduled work run in a Durable Object, which gets 30 seconds |
+| 10 ms of processing per request | The whole app runs in a Durable Object, which gets 30 seconds. The Worker only passes requests to it, using about 1 ms |
 | 50 database queries per request | Lists load all projects together. Scheduled work runs every minute, does what fits, and carries on the next minute. The tests fail if any request goes over |
 | 10 GB of file storage | Files stream straight to storage, and uploads stop at 8 GB. **More > Connections** shows how much is used |
 | 100,000 requests a day | One freelancer's clients should use a small part of this. At the limit Cloudflare returns errors until midnight UTC, and doesn't charge |
 
-Real processing time can only be measured once it is running. After the first test deploy, open **Workers > freelancer-os-staging > Metrics** and check CPU time while you use the busiest pages. If errors say "exceeded CPU", fix that before going live.
+Measured on the test copy: the Worker used at most 1 ms a request, and the app inside the Durable Object up to 39 ms.
+
+The Durable Object is created in Western Europe, beside the database. If you ever create the database somewhere else, change `locationHint` in `src/heavy.ts` before the first deploy.
 
 ## 3. Create the test and production copies
 

@@ -8,6 +8,7 @@ import { saveSetting, settings } from "../src/lib/db";
 import { billMaintenance } from "../src/domain/projects";
 import { draftReminders } from "../src/domain/reminders";
 import { heavy } from "../src/heavy";
+import worker from "../src/index";
 
 let admin: Browser, p: Awaited<ReturnType<typeof signedProject>>;
 const run = (sql: string, ...a: unknown[]) => env.DB.prepare(sql).bind(...a).run();
@@ -81,6 +82,17 @@ describe("free plan limits", () => {
     expect(runs).toBeGreaterThan(1);
     expect(runs).toBeLessThan(40);
     expect((await db.one("SELECT COUNT(*) AS n, COUNT(DISTINCT plan_id) AS plans FROM invoices WHERE plan_id LIKE 'plan-%'"))).toEqual({ n: 15, plans: 15 });
+  });
+
+  it("passes each address to its own app inside the Durable Object, and nothing else", async () => {
+    const open = async (url: string, headers = {}) => { const r = await worker.fetch(new Request(url, { redirect: "manual", headers }), env); return { status: r.status, text: await r.text(), to: r.headers.get("location") }; };
+    expect((await open(`${env.ADMIN_ORIGIN}/login`)).text).toContain("authenticator");
+    expect((await open(`${env.PORTAL_ORIGIN}/login`)).text).not.toContain("authenticator");
+    expect(await open(`${env.ADMIN_ORIGIN}/money`)).toMatchObject({ status: 302, to: "/login" });
+    expect((await open("https://elsewhere.example/login")).status).toBe(404);
+    const cookie = [...admin.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+    expect((await open(`${env.ADMIN_ORIGIN}/projects`, { cookie })).text).toContain("Site 39");
+    expect((await open(`${env.PORTAL_ORIGIN}/`, { cookie })).status).toBe(302);
   });
 
   it("runs the schedule and drawing jobs in the Durable Object", async () => {
