@@ -1,12 +1,12 @@
 import { type Context, Hono } from "hono";
-import type { Child } from "hono/jsx";
+import type { Child, FC } from "hono/jsx";
 import { type App, codeChannels, currentSession, endSession, ip, peekLink, requestCode, safeNext, verifyCode, verifyLink } from "../auth";
 import { UserError, mode } from "../env";
 import { checkUpload, flash, form, go, pdf, sendFile } from "../http";
 import { type Row as Rec, all, audit, must, one, rateLimit, run, settings } from "../lib/db";
 import { DAY, date, dateTime, money, now, plainMoney, text, today } from "../lib/format";
 import { ACCEPT_STATEMENT, type QuoteContent, SIGN_STATEMENT, accept, decline, loadVersion } from "../domain/documents";
-import { confirmHandover, decideMilestone, loadProject, loadProjects, progress } from "../domain/projects";
+import { type Ask, type Project, asks, confirmHandover, decideMilestone, invoiceAsk, loadProject, loadProjects, progress } from "../domain/projects";
 import { beginCheckout, itemsTotal, reportPayment, settleCheckout } from "../domain/invoices";
 import { fileSize, storeFile } from "../domain/files";
 import { notify } from "../providers/push";
@@ -14,15 +14,15 @@ import { METHOD } from "../pdf";
 import { invoiceCopy } from "../domain/pdfs";
 import { receiptFile } from "../admin/money";
 import { documentFile } from "../admin/work";
-import { Act, Area, Doc, Empty, Flash, Head, Input, Items, List, More, Row, Section, Select, Status, Track, invoiceState } from "../ui/kit";
+import { Act, Area, Big, Doc, Empty, Flash, Fold, Head, Input, Items, List, More, Row, Section, Select, Status, Track, invoiceState } from "../ui/kit";
 
 type C = Context<App>;
 const page = (c: C, title: string, body: Child) => c.html(
   <Doc title={`${title} · Samuel Maclar`} surface="portal">
-    <div class="portal-top"><a class="mark" href="/">Samuel Maclar</a><form method="post" action="/logout"><button>Sign out</button></form></div>
+    <div class="portal-top"><a class="wordmark" href="/">Samuel Maclar</a><form method="post" action="/logout"><button>Sign out</button></form></div>
     <main><Flash ok={flash(c)} />{body}</main>
   </Doc>);
-const door = (c: C, title: string, body: Child) => c.html(<Doc title={`${title} · Samuel Maclar`} surface="portal" body="narrow"><main><Flash ok={flash(c)} /><div class="mark">Samuel Maclar</div>{body}</main></Doc>);
+const door = (c: C, title: string, body: Child) => c.html(<Doc title={`${title} · Samuel Maclar`} surface="portal" body="narrow"><main><Flash ok={flash(c)} /><div class="wordmark">Samuel Maclar</div>{body}</main></Doc>);
 
 export const portal = new Hono<App>();
 
@@ -93,35 +93,47 @@ portal.use(async (c, next) => {
 portal.post("/logout", async (c) => { await endSession(c); return go(c, "/login"); });
 
 // ---------------------------------------------------------------- home
-const OPEN_DOC = "d.status = 'sent'";
+/** Payments the client says they have sent, which Samuel hasn't confirmed yet. Asking for the money again would risk paying twice. */
+const beingChecked = async (c: C) => new Set((await all(c.env, `SELECT v.id FROM invoice_view v WHERE v.client_id=? AND v.status='issued'
+  AND v.balance <= (SELECT COALESCE(SUM(y.amount),0) FROM payments y WHERE y.invoice_id=v.id AND y.status='pending')`, c.var.client.id)).map((r) => r.id as string));
+const MINE = ["I'm writing your quote.", "I'm preparing your agreement.", "I'm preparing your first invoice.", "I'm getting ready to build.", "I'm building. I'll ask you to look at each part when it's ready.", "I'm preparing your final invoice.", "I'm getting everything ready to hand over."];
+const Next: FC<{ ask?: Ask; about?: string }> = ({ ask, about }) => ask ? <div class="next"><p><strong>{ask.title}</strong>{about && `${about}. `}{ask.detail}</p><a class="button primary" href={ask.href}>{ask.label}</a></div> : null;
+
 portal.get("/", async (c) => {
   const k = c.var.client;
-  const [loaded, docs, invoices, reviews, handovers] = await Promise.all([
+  const [loaded, invoices, checking] = await Promise.all([
     loadProjects(c.env, "p.client_id=? AND p.status != 'cancelled' ORDER BY p.created_at DESC LIMIT 50", k.id),
-    all(c.env, `SELECT d.*, p.name AS project_name FROM documents d JOIN projects p ON p.id=d.project_id WHERE p.client_id=? AND ${OPEN_DOC}`, k.id),
-    all(c.env, "SELECT * FROM invoice_view WHERE client_id=? AND status != 'draft' AND number IS NOT NULL ORDER BY status='issued' DESC, issued_at DESC", k.id),
-    all(c.env, "SELECT m.*, p.name AS project_name FROM milestones m JOIN projects p ON p.id=m.project_id WHERE p.client_id=? AND p.status='active' AND m.status='submitted'", k.id),
-    all(c.env, "SELECT * FROM projects WHERE client_id=? AND status='active' AND handover_ready_at IS NOT NULL AND handover_confirmed_at IS NULL", k.id),
+    all(c.env, "SELECT * FROM invoice_view WHERE client_id=? AND status != 'draft' AND number IS NOT NULL ORDER BY issued_at DESC", k.id),
+    beingChecked(c),
   ]);
-  const due = invoices.filter((i) => i.status === "issued"), count = docs.length + due.length + reviews.length + handovers.length;
+  const shown = new Set(loaded.map((p) => p.project.id));
+  const todo = [...loaded.flatMap((p) => asks(p, checking).map((a) => ({ ...a, about: p.project.name as string }))),
+    ...invoices.filter((i) => i.status === "issued" && !shown.has(i.project_id) && !checking.has(i.id)).map((i) => ({ ...invoiceAsk(i), about: i.project_name as string | undefined }))]
+    .sort((a, b) => Number(!!b.late) - Number(!!a.late));
+  const settled = invoices.filter((i) => i.status !== "issued" || checking.has(i.id));
   return page(c, "Your projects", (
     <>
-      <Head title={`Hello ${k.name.split(" ")[0]}`} sub={count ? `${count} thing${count > 1 ? "s need" : " needs"} you.` : "Nothing needs you right now."} />
-      {count > 0 && <List>
-        {docs.map((d) => <Row href={`/d/${d.id}`} title={d.kind === "quote" ? "Read and accept your quote" : "Read and sign the agreement"} sub={d.project_name} />)}
-        {due.map((i) => <Row href={`/i/${i.id}`} title={`Pay ${i.number}`} sub={`Due ${date(i.due_on)}`} value={money(i.balance)} status={i.due_on < today() ? <Status of="invoice:overdue" /> : undefined} />)}
-        {reviews.map((m) => <Row href={`/p/${m.project_id}#review`} title={`Review ${m.title}`} sub={m.project_name} />)}
-        {handovers.map((p) => <Row href={`/p/${p.id}#handover`} title="Confirm your handover" sub={p.name} />)}
-      </List>}
-      {loaded.map((p) => <section><div class="sec-line"><h2><a href={`/p/${p.project.id}`}>{p.project.name}</a></h2></div><Track {...progress(p)} stopped={p.project.status === "on_hold" ? "On hold" : undefined} /></section>)}
-      {invoices.length > due.length && <Section title="Past invoices"><List>{invoices.filter((i) => i.status !== "issued").map((i) => <Row href={`/i/${i.id}`} title={i.number} sub={i.project_name} value={money(i.total)} status={<Status of={invoiceState(i, today())} />} />)}</List></Section>}
-      <Section title="How I contact you">
-        {k.phone && <form method="post" action="/whatsapp"><label class="check"><input type="checkbox" name="allow" value="yes" checked={!!k.wa_opt_in_at} /><span>You may send me messages about my project and invoices on WhatsApp at {k.phone}</span></label><button>Save</button></form>}
-        {!k.phone && <p class="sub">I write to you at {k.email}.</p>}
-      </Section>
+      <Head title={`Hello ${k.name.split(" ")[0]}`} sub={todo.length ? `${todo.length} thing${todo.length > 1 ? "s need" : " needs"} you.` : "Nothing needs you right now."} />
+      <div class="cols"><div>
+        <Next ask={todo[0]} about={todo[0]?.about} />
+        {todo.length > 1 && <List>{todo.slice(1).map((a) => <Row href={a.href} title={a.title} sub={a.about ? `${a.about}. ${a.detail}` : a.detail} status={a.late ? <Status of="invoice:overdue" /> : undefined} />)}</List>}
+        {loaded.map((p) => <Now p={p} checking={checking} link />)}
+      </div><aside>
+        {settled.length > 0 && <Section title="Invoices"><List>{settled.map((i) => <Row href={`/i/${i.id}`} title={i.number} sub={i.project_name} value={money(i.total)} status={checking.has(i.id) ? <Status of="payment:pending" label="Payment being checked" /> : <Status of={invoiceState(i, today())} />} />)}</List></Section>}
+        <Section title="How I contact you">
+          {k.phone && <form method="post" action="/whatsapp"><label class="check"><input type="checkbox" name="allow" value="yes" checked={!!k.wa_opt_in_at} /><span>You may send me messages about my project and invoices on WhatsApp at {k.phone}</span></label><button>Save</button></form>}
+          {!k.phone && <p class="sub">I write to you at {k.email}.</p>}
+        </Section>
+      </aside></div>
     </>
   ));
 });
+/** Where the project is and, when it isn't the client's turn, what Samuel is doing. */
+const Now: FC<{ p: Project; checking: Set<string>; link?: boolean }> = ({ p, checking, link }) => {
+  const at = progress(p), s = p.project.status, stopped = s === "cancelled" ? "Cancelled" : s === "on_hold" ? "On hold" : undefined;
+  const wait = p.invoices.some((i) => checking.has(i.id)) ? "I'm checking your payment." : MINE[at.stage];
+  return <section class="now">{link && <div class="sec-line"><h2><a href={`/p/${p.project.id}`}>{p.project.name}</a></h2></div>}<Track {...at} stopped={stopped} />{!stopped && !at.done && !asks(p, checking).length && <p class="sub">{wait}</p>}</section>;
+};
 portal.post("/whatsapp", async (c) => {
   const allow = (await form(c)).allow === "yes", k = c.var.client;
   if (allow !== !!k.wa_opt_in_at) {
@@ -133,14 +145,20 @@ portal.post("/whatsapp", async (c) => {
 
 // ---------------------------------------------------------------- project
 portal.get("/p/:id", async (c) => {
-  const pid = c.req.param("id"), p = await loadProject(c.env, pid, c.var.client.id), active = p.project.status === "active";
+  const pid = c.req.param("id"), [p, checking] = await Promise.all([loadProject(c.env, pid, c.var.client.id), beingChecked(c)]), active = p.project.status === "active";
   const started = p.agreement?.status === "accepted", review = p.milestones.find((m) => m.status === "submitted");
   const docs = [p.quote, p.agreement].filter((d): d is Rec => !!d && ["sent", "accepted", "declined"].includes(d.status));
   const invoices = p.invoices.filter((i) => i.number), files = p.files.filter((f) => f.shared || f.uploaded_by === "client");
+  const missing = p.onboarding.filter((o) => !o.done_at), got = p.onboarding.filter((o) => o.done_at), paid = p.invoices.reduce((n, i) => n + (i.status === "void" ? 0 : i.paid), 0);
+  // The band is for what lives on another page. A review, a handover or a missing answer is already shown below.
+  const next = asks(p, checking).find((a) => !a.href.includes("#"));
+  const answer = (o: Rec, open: boolean) => <li><div class="row"><span class="row-main"><span class="row-title">{o.label}</span>{o.answer && <span class="row-sub prose">{o.answer}</span>}</span>{o.done_at && <span class="row-end"><span class="status good">Received</span></span>}</div>{active && <More label={o.done_at ? "Change your answer" : "Answer"} open={open}><form method="post" action={`/onboarding/${o.id}`} data-upload={`/p/${pid}/files`}><Area label="Your answer" name="answer" value={o.answer} rows={3} /><Input label="Or add a file" name="file" type="file" hint="Up to 25 MB" /><button>Send</button></form></More>}</li>;
   return page(c, p.project.name, (
     <>
       <Head title={p.project.name} back={["/", "Home"]} />
-      <Track {...progress(p)} stopped={p.project.status === "cancelled" ? "Cancelled" : p.project.status === "on_hold" ? "On hold" : undefined} />
+      <Now p={p} checking={checking} />
+      <Next ask={next} />
+      <div class="cols"><div>
       {review && active && <Section title={`Review: ${review.title}`} id="review">
         <p class="prose">{review.submitted_note ?? review.detail}</p>
         <div class="stack"><Act to={`/milestones/${review.id}/approve`} label="Approve this milestone" kind="primary" confirm={`Approve “${review.title}”?${review.amount ? ` ${money(review.amount)} becomes payable.` : ""}`} /></div>
@@ -151,17 +169,21 @@ portal.get("/p/:id", async (c) => {
         <List>{p.handover.map((h) => <Row title={h.label} sub={h.answer} />)}</List>
         {p.project.handover_confirmed_at ? <p class="sub">You confirmed this on {date(p.project.handover_confirmed_at)}.</p> : active && <div class="stack"><Act to={`/p/${pid}/handover`} label="I have received everything" kind="primary" confirm="Confirm that you have received everything on this list?" /></div>}
       </Section>}
-      {p.milestones.length > 0 && <Section title="Progress"><List>{p.milestones.map((m) => <Row title={m.title} sub={m.detail} status={<Status of={`milestone:${m.status}`} label={m.status === "submitted" ? "Ready for you" : m.status === "changes" ? "Being changed" : undefined} />} />)}</List></Section>}
-      {started && <Section title="What I need from you" id="onboarding">
+      {started && missing.length > 0 && <Section title="What I need from you" id="onboarding">
         <p class="sub">Please don't put passwords here. If I need access to an account, invite me to it instead.</p>
-        <ul class="list">{p.onboarding.map((o) => <li><div class="row"><span class="row-main"><span class="row-title">{o.label}</span>{o.answer && <span class="row-sub prose">{o.answer}</span>}</span>{o.done_at && <span class="row-end"><span class="status good">Received</span></span>}</div>{active && <More label={o.done_at ? "Change your answer" : "Answer"}><form method="post" action={`/onboarding/${o.id}`} data-upload={`/p/${pid}/files`}><Area label="Your answer" name="answer" value={o.answer} rows={3} /><Input label="Or add a file" name="file" type="file" hint="Up to 25 MB" /><button>Send</button></form></More>}</li>)}</ul>
+        <ul class="list">{missing.map((o, n) => answer(o, n === 0))}</ul>
       </Section>}
+      {p.milestones.length > 0 && <Section title="Milestones"><List>{p.milestones.map((m) => <Row title={m.title} sub={m.detail} status={<Status of={`milestone:${m.status}`} label={m.status === "submitted" ? "Ready for you" : m.status === "changes" ? "Being changed" : undefined} />} />)}</List></Section>}
+      {started && got.length > 0 && <Fold title="What you've sent" note={`${got.length} of ${p.onboarding.length}`} open={false}><ul class="list">{got.map((o) => answer(o, false))}</ul></Fold>}
+      </div><aside>
+      {paid > 0 && <Section title="Paid so far"><Big amount={paid} /></Section>}
       {(started || files.length > 0) && <Section title="Files">
         {files.length ? <List>{files.map((f) => <Row href={`/f/${f.id}`} title={f.name} sub={`${f.uploaded_by === "client" ? "From you" : "From Samuel"}, ${date(f.created_at)}, ${fileSize(f.size)}`} />)}</List> : <Empty>No files yet.</Empty>}
         {active && <More label="Upload a file"><form method="post" action={`/p/${pid}/files`} data-upload={`/p/${pid}/files`}><Input label="File" name="file" type="file" required hint="Images, PDF, Office files, fonts, video or a zip, up to 25 MB" /><button>Upload</button></form></More>}
       </Section>}
       {docs.length > 0 && <Section title="Documents"><List>{docs.map((d) => <Row href={`/d/${d.id}`} title={d.kind === "quote" ? `Quote ${d.number}` : `Service agreement ${d.number}`} sub={d.accepted_at && `${d.kind === "quote" ? "Accepted" : "Signed"} ${date(d.accepted_at)}`} status={d.status === "sent" ? <span class="status wait">{d.kind === "quote" ? "To accept" : "To sign"}</span> : <Status of={`document:${d.status}`} />} />)}</List></Section>}
-      {invoices.length > 0 && <Section title="Invoices"><List>{invoices.map((i) => <Row href={`/i/${i.id}`} title={i.number} sub={JSON.parse(i.items)[0].description} value={money(i.balance || i.total)} status={<Status of={invoiceState(i, today())} />} />)}</List></Section>}
+      {invoices.length > 0 && <Section title="Invoices"><List>{invoices.map((i) => <Row href={`/i/${i.id}`} title={i.number} sub={JSON.parse(i.items)[0].description} value={money(i.balance || i.total)} status={checking.has(i.id) ? <Status of="payment:pending" label="Being checked" /> : <Status of={invoiceState(i, today())} />} />)}</List></Section>}
+      </aside></div>
     </>
   ));
 });
@@ -236,21 +258,27 @@ portal.get("/i/:id", async (c) => {
   const [payments, s] = await Promise.all([all(c.env, "SELECT * FROM payment_view WHERE invoice_id=? ORDER BY created_at", i.id), settings(c.env)]);
   const online = mode(c.env, "PAYSTACK") !== "off" && c.var.client.email, manual = s.payTo.momo || s.payTo.bank;
   const amountField = i.allow_partial ? <Input label="Amount (GHS)" name="amount" value={plainMoney(i.balance)} inputmode="decimal" required hint="You can pay part now and the rest later." /> : <input type="hidden" name="amount" value={plainMoney(i.balance)} />;
-  return page(c, i.number, (
+  const checked = i.status === "issued" && payments.filter((p) => p.status === "pending").reduce((n, p) => n + p.amount, 0) >= i.balance;
+  const pay = i.status === "issued" && (
     <>
-      <Head title={i.number} back={i.project_id ? [`/p/${i.project_id}`, i.project_name] : ["/", "Home"]}><a class="button" href={`/i/${i.id}/pdf`}>PDF</a></Head>
-      <p class="amount">{money(i.status === "issued" || i.status === "disputed" ? i.balance : i.total)}</p>
-      <p class="sub"><Status of={invoiceState(i, today())} />{i.status === "issued" && `, due ${date(i.due_on)}`}</p>
-      <Section title="Items"><Items items={JSON.parse(i.items)} total={i.total} paid={i.paid} balance={i.status === "void" ? undefined : i.balance} /></Section>
-      {payments.length > 0 && <Section title="Your payments"><List>{payments.map((p) => <Row href={p.receipt_id ? `/r/${p.receipt_id}` : undefined} title={p.receipt_number ? `Receipt ${p.receipt_number}` : METHOD[p.method]} sub={`${p.reference}, ${date(p.confirmed_at ?? p.created_at)}${p.status === "rejected" && p.note ? `. ${p.note}` : ""}`} value={money(p.amount)} status={<Status of={`payment:${p.status}`} label={p.status === "pending" ? "Being checked" : undefined} />} />)}</List></Section>}
-      {i.status === "issued" && <Section title="Pay">
         {online && <form method="post" action={`/i/${i.id}/pay`}>{amountField}<button class="primary">Pay online</button><p class="hint">Card or mobile money, on Paystack's secure page.</p></form>}
         {manual && <More label="Send it by mobile money or bank transfer" open={!online}>
           <dl class="facts">{s.payTo.momo && <><dt>Mobile money</dt><dd class="prose">{s.payTo.momo}</dd></>}{s.payTo.bank && <><dt>Bank</dt><dd class="prose">{s.payTo.bank}</dd></>}<dt>Reference</dt><dd>{i.number}</dd></dl>
           <form method="post" action={`/i/${i.id}/report`}><h3>Already sent it?</h3>{amountField}<Select label="How you paid" name="method" options={[["momo", "Mobile money"], ["bank", "Bank transfer"]]} /><Input label="Transaction reference" name="reference" required hint="From your confirmation message. I'll check it arrived, then send your receipt." /><button>Tell Samuel</button></form>
         </More>}
         {!online && !manual && <Empty>Please write to {s.business.email} for payment details.</Empty>}
-      </Section>}
+    </>);
+  return page(c, i.number, (
+    <>
+      <Head title={i.number} back={i.project_id ? [`/p/${i.project_id}`, i.project_name] : ["/", "Home"]}><a class="button" href={`/i/${i.id}/pdf`}>PDF</a></Head>
+      <div class="cols"><div>
+      <Big amount={i.status === "issued" || i.status === "disputed" ? i.balance : i.total} bad={invoiceState(i, today()) === "invoice:overdue"} />
+      <p class="sub"><Status of={invoiceState(i, today())} />{i.status === "issued" && `, due ${date(i.due_on)}`}</p>
+      <Section title="Items"><Items items={JSON.parse(i.items)} total={i.total} paid={i.paid} balance={i.status === "void" ? undefined : i.balance} /></Section>
+      {payments.length > 0 && <Section title="Your payments"><List>{payments.map((p) => <Row href={p.receipt_id ? `/r/${p.receipt_id}` : undefined} title={p.receipt_number ? `Receipt ${p.receipt_number}` : METHOD[p.method]} sub={`${p.reference}, ${date(p.confirmed_at ?? p.created_at)}${p.status === "rejected" && p.note ? `. ${p.note}` : ""}`} value={money(p.amount)} status={<Status of={`payment:${p.status}`} label={p.status === "pending" ? "Being checked" : undefined} />} />)}</List></Section>}
+      </div>{pay && <aside><Section title={checked ? "Payment being checked" : "Pay"}>
+        {checked ? <><p class="sub">You told me you have sent this. I'll confirm it once it reaches my account, then send your receipt.</p><More label="Send another payment">{pay}</More></> : pay}
+      </Section></aside>}</div>
     </>
   ));
 });

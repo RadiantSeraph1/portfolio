@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { UserError } from "../env";
 import { type Row, all, audit, auditStmt, must, one, run, settings, stmt } from "../lib/db";
-import { DAY, addMonths, now, parseDate, parseMoney, text, today } from "../lib/format";
+import { DAY, addMonths, date, money, now, parseDate, parseMoney, text, today } from "../lib/format";
 import { id } from "../lib/crypto";
 import { COST, type Room } from "../cron";
 import { notify } from "../providers/push";
@@ -68,6 +68,25 @@ export function progress(p: Project): { stage: number; done: boolean } {
   ];
   const stage = checks.findIndex((c) => !c);
   return stage === -1 ? { stage: STAGES.length - 1, done: true } : { stage, done: false };
+}
+
+export type Ask = { title: string; detail: string; href: string; label: string; note: string; late?: boolean };
+/** Everything only the client can do next, most pressing first. `checking` holds invoices with a payment they say they've sent. */
+export function asks(p: Project, checking = new Set<string>()): Ask[] {
+  const { project } = p, active = project.status === "active", missing = p.onboarding.filter((o) => !o.done_at).length, out: Ask[] = [];
+  if (project.status === "cancelled") return out;
+  if (p.quote?.status === "sent") out.push({ title: "Read and accept your quote", detail: "It lists the work, the price and how payment is split.", href: `/d/${p.quote.id}`, label: "Read quote", note: "Quote with client" });
+  if (p.agreement?.status === "sent") out.push({ title: "Read and sign the agreement", detail: "I can start once it is signed and the first payment is in.", href: `/d/${p.agreement.id}`, label: "Read agreement", note: "Agreement with client" });
+  for (const i of p.invoices.filter((i) => i.status === "issued" && !checking.has(i.id))) out.push(invoiceAsk(i));
+  if (!active) return out;
+  for (const m of p.milestones.filter((m) => m.status === "submitted")) out.push({ title: `Review ${m.title}`, detail: "Approve it, or tell me what to change.", href: `/p/${project.id}#review`, label: "Review", note: `${m.title} with client` });
+  if (progress(p).stage === 3 && missing) out.push({ title: `Send me ${missing} more ${missing > 1 ? "things" : "thing"}`, detail: "I need these before I can build.", href: `/p/${project.id}#onboarding`, label: "See the list", note: `${missing} ${missing > 1 ? "answers" : "answer"} to come` });
+  if (project.handover_ready_at && !project.handover_confirmed_at) out.push({ title: "Confirm your handover", detail: "Check that you have received everything.", href: `/p/${project.id}#handover`, label: "See the list", note: "Handover with client" });
+  return out;
+}
+export function invoiceAsk(i: Row): Ask {
+  const late = i.due_on < today();
+  return { title: `Pay ${money(i.balance)}`, detail: `${i.number}, ${late ? "was due" : "due"} ${date(i.due_on)}.`, href: `/i/${i.id}`, label: "Pay invoice", note: `${i.number} ${late ? "overdue" : "unpaid"}`, late };
 }
 
 // ---------------------------------------------------------------- what happens next, automatically

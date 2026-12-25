@@ -19,7 +19,7 @@ export const Icon: FC<{ name: keyof typeof ICONS }> = ({ name }) => (
   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{raw(ICONS[name])}</svg>
 );
 
-const VERSION = "2";
+const VERSION = "3";
 export const Doc: FC<PropsWithChildren<{ title: string; surface: "admin" | "portal"; body?: string }>> = ({ title, surface, body, children }) => (
   <>
     {raw("<!doctype html>")}
@@ -37,7 +37,8 @@ export const Doc: FC<PropsWithChildren<{ title: string; surface: "admin" | "port
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
         <link rel="preload" href="/fonts/onest.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
         <link rel="stylesheet" href={`/app.css?v=${VERSION}`} />
-        {surface === "admin" && <><link rel="preload" href="/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin="anonymous" /><link rel="stylesheet" href={`/admin.css?v=${VERSION}`} /></>}
+        <link rel="preload" href="/fonts/archivo-condensed.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+        {surface === "admin" && <link rel="stylesheet" href={`/admin.css?v=${VERSION}`} />}
         <script src={`/app.js?v=${VERSION}`} defer></script>
       </head>
       <body class={`${surface} ${body ?? ""}`}>{children}</body>
@@ -120,12 +121,12 @@ export const Act: FC<PropsWithChildren<{ to: string; label: string; kind?: "prim
 );
 export const More: FC<PropsWithChildren<{ label: string; open?: boolean }>> = ({ label, open, children }) => <details class="more" open={open}><summary>{label}</summary><div class="more-body">{children}</div></details>;
 
-export const Track: FC<{ stage: number; done: boolean; stopped?: string }> = ({ stage, done, stopped }) => (
+export const Track: FC<{ stage: number; done: boolean; stopped?: string; note?: string }> = ({ stage, done, stopped, note }) => (
   <div class="track-wrap">
     <ol class={`track${stopped ? " stopped" : ""}`} aria-hidden="true">
       {STAGES.map((s, i) => <li class={done || i < stage ? "past" : i === stage ? "here" : ""}><span>{s}</span></li>)}
     </ol>
-    <p class="track-text">{stopped ?? (done ? "Handed over" : `Stage ${stage + 1} of ${STAGES.length}: ${STAGES[stage]}`)}</p>
+    <p class="track-text">{stopped ?? (done ? "Handed over" : `Stage ${stage + 1} of ${STAGES.length}: ${STAGES[stage]}`)}{note && <span class="turn">{note}</span>}</p>
   </div>
 );
 

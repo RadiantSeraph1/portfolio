@@ -3,7 +3,7 @@ import type { Child, FC, PropsWithChildren } from "hono/jsx";
 import type { App } from "../auth";
 import { flash } from "../http";
 import { type Row as Rec, all, one } from "../lib/db";
-import { type Project, progress } from "../domain/projects";
+import { type Project, asks, progress } from "../domain/projects";
 import { Doc, Flash, Icon, Track } from "../ui/kit";
 
 export type C = Context<App>;
@@ -35,6 +35,6 @@ export const Jobs: FC<{ projects: Project[] }> = ({ projects }) => (
   <ul class="list jobs">{projects.map((p) => (
     <li><a class="row" href={`/projects/${p.project.id}`}>
       <span class="row-main"><span class="row-title">{p.project.name}</span><span class="row-sub">{p.project.client_name}</span></span>
-      <Track {...progress(p)} stopped={p.project.status === "on_hold" ? "On hold" : undefined} />
+      <Track {...progress(p)} stopped={p.project.status === "on_hold" ? "On hold" : undefined} note={p.project.status === "active" && !progress(p).done ? asks(p)[0]?.note ?? "Your move" : undefined} />
     </a></li>))}</ul>
 );

@@ -372,6 +372,24 @@ describe("access", () => {
   });
 });
 
+describe("whose turn it is", () => {
+  it("tells the client what is needed, and never asks twice for money already sent", async () => {
+    const p = await signedProject(admin, "Turn Taker", "turn@example.com"), home = async () => (await p.client.get("/")).text;
+    expect(await home()).toContain("Pay GHS 2,000.00");
+    expect((await admin.get("/projects")).text).toMatch(/INV-\d+-\d+ unpaid/);
+    await p.client.ok(`/i/${p.depositId}/report`, { amount: "500", method: "momo", reference: "TURN-1" });
+    expect(await home()).toContain("Pay GHS 2,000.00"); // part of it is on the way, the rest is still to pay
+    await p.client.ok(`/i/${p.depositId}/report`, { amount: "1500", method: "momo", reference: "TURN-2" });
+    expect(await home()).toContain("Nothing needs you right now");
+    expect(await home()).toContain("I&#39;m checking your payment");
+    expect((await p.client.get(`/i/${p.depositId}`)).text).toContain("Payment being checked");
+    for (const { id, amount } of await db.all("SELECT id, amount FROM payments WHERE invoice_id=?", p.depositId)) await admin.ok(`/payments/${id}/confirm`, { amount: String(amount / 100), seen: "yes" });
+    const missing = (await db.one("SELECT COUNT(*) AS n FROM checklist WHERE project_id=? AND list='onboarding' AND done_at IS NULL", p.projectId)).n;
+    expect(await home()).toContain(`Send me ${missing} more things`);
+    expect((await admin.get("/projects")).text).toContain(`${missing} answers to come`);
+  });
+});
+
 describe("Shortcuts", () => {
   const makeKey = async (...scopes: string[]) => {
     const body = new FormData(); body.append("name", "Phone"); scopes.forEach((s) => body.append("scopes", s));
