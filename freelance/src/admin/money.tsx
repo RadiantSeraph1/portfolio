@@ -76,11 +76,11 @@ export function moneyRoutes(app: Hono<App>) {
       </>
     ));
   });
-  app.post("/invoices/:id/issue", async (c) => { const mid = await issueInvoice(c.env, c.req.param("id"), "samuel"); return go(c, mid ? `/messages/${mid}` : `/invoices/${c.req.param("id")}`, mid ? "Invoice issued. Read the message, then approve it." : "Invoice issued. Add contact details to write the message."); });
-  app.post("/invoices/:id/void", async (c) => { await voidInvoice(c.env, c.req.param("id"), text((await form(c)).reason, "Reason", 300), "samuel"); return go(c, `/invoices/${c.req.param("id")}`); });
-  app.post("/invoices/:id/dispute", async (c) => { const i = await must(c.env, "Invoice", "SELECT status FROM invoices WHERE id=?", c.req.param("id")); await setDisputed(c.env, c.req.param("id"), i.status !== "disputed", "samuel"); return go(c, `/invoices/${c.req.param("id")}`); });
-  app.post("/invoices/:id/payments", async (c) => go(c, `/payments/${await recordManual(c.env, c.req.param("id"), await form(c), "samuel")}`, "Payment recorded and receipt written."));
-  app.post("/invoices/:id/remind", async (c) => go(c, `/messages/${await writeReminder(c.env, c.req.param("id"), "samuel")}`));
+  app.post("/invoices/:id/issue", async (c) => { const mid = await issueInvoice(c.env, c.req.param("id"), c.var.me); return go(c, mid ? `/messages/${mid}` : `/invoices/${c.req.param("id")}`, mid ? "Invoice issued. Read the message, then approve it." : "Invoice issued. Add contact details to write the message."); });
+  app.post("/invoices/:id/void", async (c) => { await voidInvoice(c.env, c.req.param("id"), text((await form(c)).reason, "Reason", 300), c.var.me); return go(c, `/invoices/${c.req.param("id")}`); });
+  app.post("/invoices/:id/dispute", async (c) => { const i = await must(c.env, "Invoice", "SELECT status FROM invoices WHERE id=?", c.req.param("id")); await setDisputed(c.env, c.req.param("id"), i.status !== "disputed", c.var.me); return go(c, `/invoices/${c.req.param("id")}`); });
+  app.post("/invoices/:id/payments", async (c) => go(c, `/payments/${await recordManual(c.env, c.req.param("id"), await form(c), c.var.me)}`, "Payment recorded and receipt written."));
+  app.post("/invoices/:id/remind", async (c) => go(c, `/messages/${await writeReminder(c.env, c.req.param("id"), c.var.me)}`));
   app.get("/invoices/:id/pdf", async (c) => {
     const i = await must(c.env, "Invoice", "SELECT * FROM invoice_view WHERE id=? AND number IS NOT NULL", c.req.param("id"));
     return pdf(await invoiceCopy(c.env, i, await must(c.env, "Client", "SELECT * FROM clients WHERE id=?", i.client_id)), i.number);
@@ -111,10 +111,10 @@ export function moneyRoutes(app: Hono<App>) {
       </>
     ));
   });
-  app.post("/payments/:id/confirm", async (c) => { await confirmPayment(c.env, c.req.param("id"), await form(c), "samuel"); return go(c, `/payments/${c.req.param("id")}`, "Confirmed. The receipt message is waiting for your approval."); });
-  app.post("/payments/:id/reject", async (c) => { await rejectPayment(c.env, c.req.param("id"), text((await form(c)).reason, "Reason", 300), "samuel"); return go(c, `/payments/${c.req.param("id")}`); });
-  app.post("/payments/:id/apply", async (c) => { await applyPayment(c.env, c.req.param("id"), (await form(c)).invoice, "samuel"); return go(c, `/payments/${c.req.param("id")}`, "Applied."); });
-  app.post("/payments/:id/refund", async (c) => { const f = await form(c); await recordRefund(c.env, c.req.param("id"), parseMoney(f.amount), text(f.reference, "Reference", 100), text(f.reason, "Reason", 300), "samuel"); return go(c, `/payments/${c.req.param("id")}`, "Refund recorded."); });
+  app.post("/payments/:id/confirm", async (c) => { await confirmPayment(c.env, c.req.param("id"), await form(c), c.var.me); return go(c, `/payments/${c.req.param("id")}`, "Confirmed. The receipt message is waiting for your approval."); });
+  app.post("/payments/:id/reject", async (c) => { await rejectPayment(c.env, c.req.param("id"), text((await form(c)).reason, "Reason", 300), c.var.me); return go(c, `/payments/${c.req.param("id")}`); });
+  app.post("/payments/:id/apply", async (c) => { await applyPayment(c.env, c.req.param("id"), (await form(c)).invoice, c.var.me); return go(c, `/payments/${c.req.param("id")}`, "Applied."); });
+  app.post("/payments/:id/refund", async (c) => { const f = await form(c); await recordRefund(c.env, c.req.param("id"), parseMoney(f.amount), text(f.reference, "Reference", 100), text(f.reason, "Reason", 300), c.var.me); return go(c, `/payments/${c.req.param("id")}`, "Refund recorded."); });
   app.get("/receipts/:id", async (c) => receiptFile(c.env, c.req.param("id")));
 
   // ------------------------------------------------------------ messages
@@ -167,7 +167,7 @@ export function moneyRoutes(app: Hono<App>) {
       </>
     ));
   });
-  app.post("/messages/:id", async (c) => { await editMessage(c.env, c.req.param("id"), await form(c), "samuel"); return go(c, `/messages/${c.req.param("id")}`, "Saved. Read it once more, then approve."); });
+  app.post("/messages/:id", async (c) => { await editMessage(c.env, c.req.param("id"), await form(c), c.var.me); return go(c, `/messages/${c.req.param("id")}`, "Saved. Read it once more, then approve."); });
   app.post("/messages/:id/approve", async (c) => {
     const mid = c.req.param("id"), f = await form(c);
     let after: string | null = null;
@@ -177,13 +177,13 @@ export function moneyRoutes(app: Hono<App>) {
     }
     // Held for sending by hand: approved, but dated so the scheduler never picks it up.
     if (f.by_hand) after = "9999-12-31T00:00:00.000Z";
-    await approveMessage(c.env, mid, String(f.hash ?? ""), "samuel", after);
+    await approveMessage(c.env, mid, String(f.hash ?? ""), c.var.me, after);
     if (after) return go(c, `/messages/${mid}`, f.by_hand ? "Approved. Now send it from your phone." : "Approved. It will go out at that time.");
     const r = await sendMessage(c.env, mid);
     return r.ok ? go(c, "/", "Sent.") : go(c, `/messages/${mid}`);
   });
-  app.post("/messages/:id/by-hand", async (c) => { await markSentByHand(c.env, c.req.param("id"), "samuel"); return go(c, "/", "Marked as sent."); });
-  app.post("/messages/:id/cancel", async (c) => { await cancelMessage(c.env, c.req.param("id"), "You chose not to send it.", "samuel"); return go(c, "/", "It won't be sent."); });
+  app.post("/messages/:id/by-hand", async (c) => { await markSentByHand(c.env, c.req.param("id"), c.var.me); return go(c, "/", "Marked as sent."); });
+  app.post("/messages/:id/cancel", async (c) => { await cancelMessage(c.env, c.req.param("id"), "You chose not to send it.", c.var.me); return go(c, "/", "It won't be sent."); });
 }
 
 export async function writeReminder(env: App["Bindings"], iid: string, actor: string, channel?: string) {

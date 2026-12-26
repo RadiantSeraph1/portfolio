@@ -70,7 +70,7 @@ export async function finalise(env: Env, did: string, actor: string) {
     stmt(env, "UPDATE documents SET status='ready', version_id=? WHERE id=? AND status='draft'", vid, did),
     auditStmt(env, actor, "document finalised", "document", did),
   ]);
-  return draftMessage(env, { clientId: d.client_id, projectId: d.project_id, purpose: d.kind, versionId: vid, actor: "samuel" });
+  return draftMessage(env, { clientId: d.client_id, projectId: d.project_id, purpose: d.kind, versionId: vid, actor });
 }
 
 export const loadVersion = (env: Env, did: string, clientId?: string) =>

@@ -13,7 +13,7 @@ export async function must<T = Row>(env: Env, what: string, sql: string, ...args
   return row;
 }
 
-/** Actors: "samuel", "client:<id>", "shortcut:<token name>", "system", or a provider name. */
+/** Actors: "samuel" or another admin's key, "client:<id>", "shortcut:<token name>", "system", or a provider name. */
 export const auditStmt = (env: Env, actor: string, action: string, entity: string, entityId: string, detail?: string) =>
   stmt(env, "INSERT INTO audit_log (at, actor, action, entity, entity_id, detail) VALUES (?,?,?,?,?,?)", now(), actor, action, entity, entityId, detail ?? null);
 export const audit = (...a: Parameters<typeof auditStmt>) => auditStmt(...a).run();

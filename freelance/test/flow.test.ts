@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import { Browser, QUOTE, addClient, approve, cron, db, env, idOf, invoice, lastMail, migrate, payAtPaystack, paystack, pendingMessage, samuel, signIn, signedProject, webhook } from "./helpers";
+import { totp } from "../src/lib/crypto";
 import { sendMessage } from "../src/domain/messages";
 import { settleCheckout } from "../src/domain/invoices";
 
@@ -92,12 +93,40 @@ describe("sign-in alerts", () => {
   it("texts Samuel's numbers after a sign-in, and a failed text doesn't stop it", async () => {
     await db.all("DELETE FROM auth_sends WHERE channel='sms-alert'");
     await samuel();
-    expect((await lastMail("+233240000001")).body).toContain("admin sign-in");
+    expect((await lastMail("+233240000001")).body).toContain("Samuel signed in");
     expect(await db.all("SELECT ok FROM auth_sends WHERE channel='sms-alert' ORDER BY ok")).toEqual([{ ok: 0 }, { ok: 1 }]);
     const before = await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='+233240000001'");
     const wrong = await new Browser(env.ADMIN_ORIGIN).post("/login", { email: "owner@example.com", password: "wrong", code: "000000" });
     expect(wrong.status).toBe(401);
     expect(await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='+233240000001'")).toEqual(before);
+  });
+  it("gives another admin their own login, recorded by name and removable", async () => {
+    await db.all("DELETE FROM rate_limits");
+    const { totp: secret } = JSON.parse(env.TEAM!)[0];
+    const ama = new Browser(env.ADMIN_ORIGIN), code = await totp(secret, Math.floor(Date.now() / 30000));
+    // Another admin's password and phone don't work with Samuel's authenticator.
+    expect((await ama.post("/login", { email: "0240000009", password: env.TEST_PASSWORD, code: await totp(env.ADMIN_TOTP_SECRET, Math.floor(Date.now() / 30000)) })).status).toBe(401);
+    await ama.ok("/login", { email: "024 000 0009", password: env.TEST_PASSWORD, code });
+    expect((await lastMail("+233240000001")).body).toContain("Ama signed in");
+    const cid = idOf(await ama.ok("/clients", { name: "Made By Ama", email: "byama@example.com", phone: "", preferred_channel: "email" }));
+    expect((await db.one("SELECT actor FROM audit_log WHERE entity='client' AND entity_id=?", cid)).actor).toBe("ama");
+
+    // Her "sign out everywhere" leaves Samuel alone. His covers her too.
+    const me = await samuel();
+    expect((await me.get("/activity")).text).toContain("Ama");
+    await ama.ok("/logout-all");
+    expect((await ama.get("/")).to).toBe("/login");
+    expect((await me.get("/")).status).toBe(200);
+    await ama.ok("/login/phone", { phone: "0240000009" });
+    await ama.ok("/login/code", { code: /code is (\d{6})/.exec((await lastMail("+233240000009")).body)![1]! });
+    expect((await ama.get("/")).status).toBe(200);
+    // Taken out of the team: the open session stops at once.
+    await db.all("UPDATE sessions SET contact='someone-removed' WHERE contact='ama'");
+    expect((await ama.get("/")).to).toBe("/login");
+    await db.all("UPDATE sessions SET contact='ama' WHERE contact='someone-removed'");
+    await me.ok("/logout-all");
+    expect((await ama.get("/")).to).toBe("/login");
+    admin = await samuel();
   });
   it("lets Samuel in with a code to his own number, and nobody else", async () => {
     await db.all("DELETE FROM rate_limits");

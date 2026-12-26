@@ -1,5 +1,5 @@
 import { type Context, Hono } from "hono";
-import { type App, adminBySms, adminLogin, currentSession, endSession, requestAdminCode, verifyAdminCode } from "../auth";
+import { type App, OWNER, adminBySms, adminLogin, currentAdmin, endSession, requestAdminCode, verifyAdminCode } from "../auth";
 import { form, go, sendFile } from "../http";
 import { all, audit, run } from "../lib/db";
 import { METHOD, dateTime, longDate, money, shortDate } from "../lib/format";
@@ -44,7 +44,7 @@ admin.get("/login/password", (c) => door(c, "Sign in", (
   <>
     <Head title="Sign in" />
     <form method="post" action="/login">
-      <Input label="Email" name="email" type="email" autocomplete="username" required />
+      <Input label="Email or phone number" name="email" autocomplete="username" required />
       <Input label="Password" name="password" type="password" autocomplete="current-password" required />
       <Input label="Code from your authenticator app" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required />
       <button class="primary">Sign in</button>
@@ -54,13 +54,15 @@ admin.get("/login/password", (c) => door(c, "Sign in", (
 admin.post("/login", async (c) => { await adminLogin(c, await form(c)); return go(c, "/"); });
 
 admin.use(async (c, next) => {
-  const s = await currentSession(c, "admin");
-  if (!s) return c.req.header("x-form") ? c.json({ to: "/login" }) : c.redirect("/login");
-  c.set("session", s);
+  const a = await currentAdmin(c);
+  if (!a) return c.req.header("x-form") ? c.json({ to: "/login" }) : c.redirect("/login");
+  c.set("session", a.session);
+  c.set("me", a.key);
   await next();
 });
 admin.post("/logout", async (c) => { await endSession(c); return go(c, "/login"); });
-admin.post("/logout-all", async (c) => { await run(c.env, "DELETE FROM sessions WHERE kind='admin'"); await audit(c.env, "samuel", "signed out everywhere", "session", "admin"); return go(c, "/login"); });
+// Samuel's button signs out every admin, which is what he needs if a login gets out. Anyone else's covers only their own.
+admin.post("/logout-all", async (c) => { await run(c.env, "DELETE FROM sessions WHERE kind='admin' AND (?1=?2 OR contact=?1)", c.var.me, OWNER); await audit(c.env, c.var.me, "signed out everywhere", "session", "admin"); return go(c, "/login"); });
 
 admin.get("/", async (c) => {
   const [messages, payments, drafts, loaded, t, scheduled] = await Promise.all([

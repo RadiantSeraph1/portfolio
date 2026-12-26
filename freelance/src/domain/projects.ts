@@ -146,7 +146,7 @@ export async function readyForHandover(env: Env, pid: string, actor: string) {
   await requireReachable(env, p.project.client_id);
   await run(env, "UPDATE projects SET handover_ready_at=? WHERE id=?", now(), pid);
   await audit(env, actor, "handover ready", "project", pid);
-  return draftMessage(env, { clientId: p.project.client_id, projectId: pid, purpose: "handover", actor: "samuel", dedupeKey: `handover:${pid}` });
+  return draftMessage(env, { clientId: p.project.client_id, projectId: pid, purpose: "handover", actor, dedupeKey: `handover:${pid}` });
 }
 export async function confirmHandover(env: Env, pid: string, client: Row) {
   const r = await one(env, "UPDATE projects SET handover_confirmed_at=?, status='completed' WHERE id=? AND client_id=? AND status='active' AND handover_ready_at IS NOT NULL AND handover_confirmed_at IS NULL RETURNING id", now(), pid, client.id);

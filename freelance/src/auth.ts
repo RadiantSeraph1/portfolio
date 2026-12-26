@@ -11,7 +11,7 @@ import { sendSms, sendSmsCode, smsReaches } from "./providers/sms";
 import { sendWhatsAppCode } from "./providers/whatsapp";
 import { emailHtml } from "./domain/messages";
 
-export type App = { Bindings: Env; Variables: { client: Row; session: Row; scopes: string[]; tokenName: string } };
+export type App = { Bindings: Env; Variables: { me: string; client: Row; session: Row; scopes: string[]; tokenName: string } };
 type C = Context<App>;
 
 const secure = (c: C) => new URL(c.req.url).protocol === "https:";
@@ -46,33 +46,56 @@ export const safeNext = (v: unknown) => (typeof v === "string" && /^\/(?![/\\])[
 
 // ---------------------------------------------------------------- Samuel
 
+interface Admin { key: string; name: string; phones: string[]; hash: string; totp: string }
+const phoneOrNull = (v: unknown) => { try { return parsePhone(v); } catch { return null; } };
+const ownerPhones = (env: Env) => (env.OWNER_PHONES ?? "").split(",").flatMap((n) => phoneOrNull(n) ?? []);
+/** Samuel first, then anyone he has given admin access. A broken TEAM value must never lock Samuel out. */
+function admins(env: Env): Admin[] {
+  let team: Admin[] = [];
+  try {
+    team = (JSON.parse(env.TEAM || "[]") as (Omit<Admin, "phones"> & { phone: string })[])
+      .filter((t) => t.key && t.key !== OWNER && t.hash && t.totp).map((t) => ({ ...t, phones: [phoneOrNull(t.phone) ?? []].flat() }));
+  } catch { console.error(JSON.stringify({ msg: "TEAM is not valid JSON" })); }
+  return [{ key: OWNER, name: "Samuel", phones: ownerPhones(env), hash: env.ADMIN_PASSWORD_HASH, totp: env.ADMIN_TOTP_SECRET }, ...team];
+}
+export const OWNER = "samuel";
+export const adminName = (env: Env, key: string) => admins(env).find((a) => a.key === key)?.name ?? key;
+export const hasTeam = (env: Env) => admins(env).length > 1;
+/** Who is signed in to the admin side. Someone who has been taken out no longer counts. */
+export async function currentAdmin(c: C) {
+  const s = await currentSession(c, "admin"), key = s?.contact ?? OWNER;
+  return s && admins(c.env).some((a) => a.key === key) ? { session: s, key: key as string } : null;
+}
+
 export async function adminLogin(c: C, form: Row) {
   await rateLimit(c.env, `admin-ip:${ip(c)}`, 10, 15 * MIN);
-  const [emailOk, passwordOk, step] = await Promise.all([
-    safeEqual(String(form.email ?? "").trim().toLowerCase(), c.env.ADMIN_EMAIL.toLowerCase()),
-    heavy(c.env).checkPassword(String(form.password ?? "").slice(0, 200)),
-    totpStep(c.env.ADMIN_TOTP_SECRET, String(form.code ?? "").replace(/\s/g, "")),
+  const all = admins(c.env), typed = String(form.email ?? "").trim().toLowerCase(), phone = typed.includes("@") ? null : phoneOrNull(typed);
+  const found = (await safeEqual(typed, c.env.ADMIN_EMAIL.toLowerCase())) ? all[0] : phone ? all.find((a) => a.phones.includes(phone)) : undefined;
+  // An unknown name still costs a full password check, so timing gives nothing away.
+  const who = found ?? all[0]!;
+  const [passwordOk, step] = await Promise.all([
+    heavy(c.env).checkPassword(String(form.password ?? "").slice(0, 200), who.hash),
+    totpStep(who.totp, String(form.code ?? "").replace(/\s/g, "")),
   ]);
-  if (!emailOk || !passwordOk || step === null) {
+  if (!found || !passwordOk || step === null) {
     await audit(c.env, "unknown", "admin sign-in failed", "session", "admin", ip(c));
-    throw new UserError("That didn't match. Check the email, password and current code.", 401);
+    throw new UserError("That didn't match. Check the email or phone number, password and current code.", 401);
   }
   // Each authenticator code works once.
-  const fresh = await one(c.env, "INSERT INTO settings (key, value) VALUES ('totp-step', ?1) ON CONFLICT (key) DO UPDATE SET value=?1 WHERE CAST(value AS INTEGER) < ?1 RETURNING key", step);
+  const fresh = await one(c.env, "INSERT INTO settings (key, value) VALUES (?2, ?1) ON CONFLICT (key) DO UPDATE SET value=?1 WHERE CAST(value AS INTEGER) < ?1 RETURNING key", step, who.key === OWNER ? "totp-step" : `totp-step:${who.key}`);
   if (!fresh) throw new UserError("That code was already used. Wait for the next one.", 401);
-  await startAdmin(c, "password");
+  await startAdmin(c, who, "password");
 }
-async function startAdmin(c: C, how: string) {
-  await startSession(c, "admin");
-  await audit(c.env, "samuel", "signed in", "session", "admin", `${ip(c)}, ${how}`);
-  c.executionCtx.waitUntil(textOwner(c.env, c.req.header("user-agent") ?? ""));
+async function startAdmin(c: C, who: Admin, how: string) {
+  await startSession(c, "admin", undefined, who.key);
+  await audit(c.env, who.key, "signed in", "session", "admin", `${ip(c)}, ${how}`);
+  c.executionCtx.waitUntil(textOwner(c.env, who.name, c.req.header("user-agent") ?? ""));
 }
 /** mNotify only takes codes from a sender ID it has approved for codes, so nothing offers them until there is one. */
 const smsCodes = (env: Env) => mode(env, "SMS") === "mock" || (mode(env, "SMS") === "live" && !!env.SMS_OTP_SENDER);
-const ownerPhones = (env: Env) => (env.OWNER_PHONES ?? "").split(",").flatMap((n) => parsePhone(n) ?? []);
-/** Samuel signs in with a code to one of his own numbers. The password and authenticator stay as a way in when SMS is down. */
-export const adminBySms = (env: Env) => smsCodes(env) && ownerPhones(env).length > 0;
-/** Looks the same for any number, so it can't be used to find out which ones are Samuel's. */
+/** Admins sign in with a code to their own number. The password and authenticator stay as a way in when SMS is down. */
+export const adminBySms = (env: Env) => smsCodes(env) && admins(env).some((a) => a.phones.length > 0);
+/** Looks the same for any number, so it can't be used to find out whose they are. */
 export async function requestAdminCode(c: C, form: Row) {
   const env = c.env, phone = parsePhone(form.phone);
   if (!phone) throw new UserError("Enter your phone number.");
@@ -82,24 +105,25 @@ export async function requestAdminCode(c: C, form: Row) {
   // The prefix keeps these apart from client codes, so neither kind opens the other side.
   await run(env, "INSERT INTO login_codes (id, client_id, contact, code_hash, expires_at) VALUES (?,NULL,?,?,?)", lid, `admin:${phone}`, await codeHash(env, lid, code), later(10 * MIN));
   setCookie(c, cookieName(c, "login"), lid, cookieOptions(c, 600));
-  if (adminBySms(env) && ownerPhones(env).includes(phone)) c.executionCtx.waitUntil(deliverCode(env, "sms", phone, code, null, true));
+  if (adminBySms(env) && admins(env).some((a) => a.phones.includes(phone))) c.executionCtx.waitUntil(deliverCode(env, "sms", phone, code, null, true));
 }
 export async function verifyAdminCode(c: C, code: string) {
   const l = await checkCode(c, code);
   const used = await one(c.env, "UPDATE login_codes SET used_at=? WHERE id=? AND used_at IS NULL RETURNING id", now(), l.id);
-  // The number must still be one of Samuel's at the moment of signing in.
-  if (!used || !adminBySms(c.env) || !ownerPhones(c.env).some((p) => l.contact === `admin:${p}`)) {
+  // The number must still belong to an admin at the moment of signing in.
+  const who = admins(c.env).find((a) => a.phones.some((p) => l.contact === `admin:${p}`));
+  if (!used || !who || !adminBySms(c.env)) {
     await audit(c.env, "unknown", "admin sign-in failed", "session", "admin", ip(c));
     throw new UserError(EXPIRED, 401);
   }
   deleteCookie(c, cookieName(c, "login"), { path: "/", secure: secure(c) });
-  await startAdmin(c, "SMS code");
+  await startAdmin(c, who, "SMS code");
 }
 /** Tells Samuel about every admin sign-in. It runs after the response, so a failed text never blocks signing in. */
-async function textOwner(env: Env, agent: string) {
+async function textOwner(env: Env, name: string, agent: string) {
   if (mode(env, "SMS") === "off") return;
   const device = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(agent)?.[0].replace("Macintosh", "Mac") ?? "unknown device";
-  const text = `Freelancer OS: admin sign-in, ${dateTime(now())}, ${device}. Not you? Open More and sign out on all devices.`;
+  const text = `Freelancer OS: ${name} signed in, ${dateTime(now())}, ${device}. Not expected? Open More and sign out on all devices.`;
   await Promise.all(ownerPhones(env).map(async (n) => {
     let units = 0, error: string | null = null;
     try { units = (await sendSms(env, n, text, env.SMS_ALERT_SENDER)).units; }

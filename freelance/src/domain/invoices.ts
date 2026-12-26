@@ -52,7 +52,7 @@ export async function issueInvoice(env: Env, iid: string, actor: string) {
     stmt(env, `UPDATE invoices SET number = ${n.expr}, status='issued', issued_at=?, due_on=? WHERE id=? AND status='draft'`, now(), addDays(today(), inv.due_days), iid),
     auditStmt(env, actor, "invoice issued", "invoice", iid),
   ]);
-  return draftMessage(env, { clientId: inv.client_id, projectId: inv.project_id, purpose: "invoice", invoiceId: iid, actor: "samuel", dedupeKey: `invoice:${iid}` }).catch((e) => {
+  return draftMessage(env, { clientId: inv.client_id, projectId: inv.project_id, purpose: "invoice", invoiceId: iid, actor, dedupeKey: `invoice:${iid}` }).catch((e) => {
     // The invoice stands even if the client has no address yet; the message can be written later.
     if (e instanceof UserError) return null;
     throw e;

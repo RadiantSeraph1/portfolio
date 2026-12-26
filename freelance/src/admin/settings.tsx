@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import type { App } from "../auth";
+import { type App, OWNER, adminName, hasTeam } from "../auth";
 import { type Env, UserError, mode } from "../env";
 import { form, go } from "../http";
 import { all, audit, one, run, saveSetting, settings } from "../lib/db";
@@ -45,7 +45,7 @@ export function settingsRoutes(app: Hono<App>) {
           <Row href="/settings/shortcuts" title="Apple Shortcuts" sub="Keys and step-by-step recipes" />
           <Row href="/settings/connections" title="Connections" sub="Email, payments, SMS and WhatsApp" />
         </List></Section>
-        <Section title="Sign out"><div class="stack"><Act to="/logout" label="Sign out" /><Act to="/logout-all" label="Sign out on all my devices" /></div></Section>
+        <Section title="Sign out"><div class="stack"><Act to="/logout" label="Sign out" /><Act to="/logout-all" label={c.var.me === OWNER && hasTeam(c.env) ? "Sign out everyone, on all devices" : "Sign out on all my devices"} /></div></Section>
       </div></>
   )));
 
@@ -86,7 +86,7 @@ export function settingsRoutes(app: Hono<App>) {
     await saveSetting(c.env, "limits", limits);
     await saveSetting(c.env, "onboarding", lines("onboarding"));
     await saveSetting(c.env, "handover", lines("handover"));
-    await audit(c.env, "samuel", "settings changed", "settings", "general");
+    await audit(c.env, c.var.me, "settings changed", "settings", "general");
     return go(c, "/settings", "Saved.");
   });
 
@@ -105,7 +105,7 @@ export function settingsRoutes(app: Hono<App>) {
     const f = await form(c);
     await saveSetting(c.env, "terms", text(f.terms, "Terms", 30000));
     await saveSetting(c.env, "termsReviewed", f.reviewed === "yes");
-    await audit(c.env, "samuel", f.reviewed === "yes" ? "terms saved, marked reviewed" : "terms saved, not reviewed", "settings", "terms");
+    await audit(c.env, c.var.me, f.reviewed === "yes" ? "terms saved, marked reviewed" : "terms saved, not reviewed", "settings", "terms");
     return go(c, "/settings/terms", "Terms saved.");
   });
 
@@ -158,19 +158,19 @@ export function settingsRoutes(app: Hono<App>) {
     if (!scopes.length) throw new UserError("Choose at least one thing the key can do.");
     const key = `fos_${token(32)}`, kid = id();
     await run(c.env, "INSERT INTO api_tokens (id, name, token_hash, scopes, created_at, expires_at) VALUES (?,?,?,?,?,?)", kid, text(f.name, "Name", 60), await sha256(key), JSON.stringify(scopes), now(), later(180 * DAY));
-    await audit(c.env, "samuel", "shortcut key created", "api_token", kid, scopes.join(", "));
+    await audit(c.env, c.var.me, "shortcut key created", "api_token", kid, scopes.join(", "));
     // Shown once, straight in the response, so the key is never stored or put in a URL.
     return shortcutsPage(c, key);
   });
   app.post("/settings/shortcuts/:id/revoke", async (c) => {
     await run(c.env, "UPDATE api_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL", now(), c.req.param("id"));
-    await audit(c.env, "samuel", "shortcut key revoked", "api_token", c.req.param("id"));
+    await audit(c.env, c.var.me, "shortcut key revoked", "api_token", c.req.param("id"));
     return go(c, "/settings/shortcuts", "Key revoked. It stopped working immediately.");
   });
 
   app.get("/activity", async (c) => {
     const rows = await all(c.env, `SELECT a.*, c.name AS who FROM audit_log a LEFT JOIN clients c ON a.actor = 'client:' || c.id ORDER BY a.id DESC LIMIT 200`);
-    return page(c, "more", "Activity log", <><Head title="Activity log" back={["/more", "More"]} sub="The latest 200 events. Entries can't be changed or removed." /><List>{rows.map((r) => <Row lead={<>{shortDate(r.at)} <span>{r.at.slice(11, 16)}</span></>} title={r.action[0].toUpperCase() + r.action.slice(1)} sub={[r.who ?? (r.actor === "samuel" ? "You" : r.actor), r.detail].filter(Boolean).join(", ")} />)}</List></>);
+    return page(c, "more", "Activity log", <><Head title="Activity log" back={["/more", "More"]} sub="The latest 200 events. Entries can't be changed or removed." /><List>{rows.map((r) => <Row lead={<>{shortDate(r.at)} <span>{r.at.slice(11, 16)}</span></>} title={r.action[0].toUpperCase() + r.action.slice(1)} sub={[r.who ?? (r.actor === c.var.me ? "You" : adminName(c.env, r.actor)), r.detail].filter(Boolean).join(", ")} />)}</List></>);
   });
 }
 

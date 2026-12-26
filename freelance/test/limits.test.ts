@@ -97,8 +97,8 @@ describe("free plan limits", () => {
 
   it("runs the schedule and drawing jobs in the Durable Object", async () => {
     await heavy(env).tick();
-    expect(await heavy(env).checkPassword(env.TEST_PASSWORD)).toBe(true);
-    expect(await heavy(env).checkPassword("wrong")).toBe(false);
+    expect(await heavy(env).checkPassword(env.TEST_PASSWORD, env.ADMIN_PASSWORD_HASH)).toBe(true);
+    expect(await heavy(env).checkPassword("wrong", env.ADMIN_PASSWORD_HASH)).toBe(false);
   });
 
   it("keeps the first copy of a receipt, and redraws an invoice only when it changes", async () => {
