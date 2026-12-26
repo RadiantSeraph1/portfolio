@@ -4,7 +4,7 @@ import { type Row, all, audit, isUnique, must, one, run, settings } from "../lib
 import { DAY, date, later, money, now, smsParts, text, today } from "../lib/format";
 import { id, sha256 } from "../lib/crypto";
 import { sendEmail } from "../providers/email";
-import { sendSms, smsReaches } from "../providers/sms";
+import { canSendSms, sendSms, smsReaches } from "../providers/sms";
 import { sendWhatsAppTemplate, sendWhatsAppText } from "../providers/whatsapp";
 import { ProviderError } from "../providers/shared";
 import { notify } from "../providers/push";
@@ -21,7 +21,11 @@ export function addressFor(client: Row, channel: Channel): string | null {
   return client.wa_opt_in_at ? client.phone : null;
 }
 export const channelsFor = (client: Row) => CHANNELS.filter((c) => addressFor(client, c));
-const pickChannel = (client: Row) => (addressFor(client, client.preferred_channel) ? (client.preferred_channel as Channel) : channelsFor(client)[0] ?? null);
+/** Their usual channel, unless it's SMS and there is no approved sender yet: then email if they have one. */
+export const pickChannel = (env: Env, client: Row): Channel | null => {
+  const usual = addressFor(client, client.preferred_channel) ? (client.preferred_channel as Channel) : channelsFor(client)[0] ?? null;
+  return usual === "sms" && !canSendSms(env) && addressFor(client, "email") ? "email" : usual;
+};
 
 /** Checked before freezing anything a message has to carry. */
 export async function requireReachable(env: Env, clientId: string) {
@@ -68,7 +72,7 @@ function compose(purpose: Purpose, channel: Channel, vars: Record<string, string
 /** Writes a message for Samuel to review. Nothing here sends anything. Returns null when it already exists or can't be addressed. */
 export async function draftMessage(env: Env, d: Draft): Promise<string | null> {
   const f = await facts(env, d);
-  const channel = d.channel ?? pickChannel(f.client);
+  const channel = d.channel ?? pickChannel(env, f.client);
   const to = channel && addressFor(f.client, channel);
   if (!channel || !to) {
     await audit(env, "system", "message not drafted: no usable address", "client", d.clientId, d.purpose);

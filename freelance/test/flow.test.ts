@@ -280,6 +280,14 @@ describe("payments", () => {
 });
 
 describe("approval", () => {
+  it("picks email over SMS until there is an approved sender for texts", async () => {
+    const { pickChannel } = await import("../src/domain/messages");
+    const client = { email: "a@example.com", phone: "+233240000005", preferred_channel: "sms" };
+    const live = { ...env, SMS_MODE: "live", SMS_SENDER: "" };
+    expect(pickChannel(live, client)).toBe("email");
+    expect(pickChannel({ ...live, SMS_SENDER: "Approved" }, client)).toBe("sms");
+    expect(pickChannel(live, { ...client, email: null })).toBe("sms");
+  });
   it("sends nothing without approval, and any edit removes it", async () => {
     const p = await signedProject(admin, "App Roval", "approval@example.com");
     const m = () => db.one("SELECT * FROM messages WHERE id=?", p.messageId);

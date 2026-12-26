@@ -16,11 +16,14 @@ async function post(env: Env, path: string, payload: object, fallbackUnits: numb
   return { providerId: r.summary._id, units: r.summary.credit_used ?? fallbackUnits };
 }
 
+/** Whether ordinary texts can go out: live needs a sender ID mNotify has approved. */
+export const canSendSms = (env: Env) => mode(env, "SMS") === "mock" || (mode(env, "SMS") === "live" && !!env.SMS_SENDER);
+
 export async function sendSms(env: Env, to: string, message: string, sender = env.SMS_SENDER): Promise<Sent> {
   const { parts } = smsParts(message);
   if (!smsReaches(to)) throw new ProviderError("mNotify only delivers to Ghana, Senegal and Côte d'Ivoire. Use email or WhatsApp for this number.");
   if (mode(env, "SMS") === "mock") return mockSend(env, "sms", to, null, message, parts);
-  if (!sender) throw new ProviderError("No approved SMS sender ID is set.");
+  if (!sender) throw new ProviderError("Texts to clients aren't switched on yet: mNotify hasn't approved a sender for them. Open \"Use another channel\" below to send this by email or WhatsApp.");
   return post(env, "sms/quick", { recipient: [local(to)], sender, message, is_schedule: false, schedule_date: "" }, parts);
 }
 
