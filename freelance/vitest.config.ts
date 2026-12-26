@@ -15,6 +15,7 @@ export default defineConfig({
         bindings: {
           MIGRATIONS: await readD1Migrations("./migrations"),
           ADMIN_EMAIL: "owner@example.com",
+          OWNER_PHONES: "0240000001, 0240000000",
           ADMIN_PASSWORD_HASH: `pbkdf2$100000$${salt.toString("base64url")}$${pbkdf2Sync(password, salt, 100000, 32, "sha256").toString("base64url")}`,
           TEST_PASSWORD: password,
           ADMIN_TOTP_SECRET: base32,

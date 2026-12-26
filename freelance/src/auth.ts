@@ -3,11 +3,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Env } from "./env";
 import { UserError, mode } from "./env";
 import { type Row, audit, one, rateLimit, run, settings } from "./lib/db";
-import { DAY, HOUR, MIN, later, now, parseEmail, parsePhone } from "./lib/format";
+import { DAY, HOUR, MIN, dateTime, later, now, parseEmail, parsePhone } from "./lib/format";
 import { heavy } from "./heavy";
 import { digits, hex, hmac, id, safeEqual, sha256, token, totpStep } from "./lib/crypto";
 import { sendEmail } from "./providers/email";
-import { sendSmsCode, smsReaches } from "./providers/sms";
+import { sendSms, sendSmsCode, smsReaches } from "./providers/sms";
 import { sendWhatsAppCode } from "./providers/whatsapp";
 import { emailHtml } from "./domain/messages";
 
@@ -62,6 +62,22 @@ export async function adminLogin(c: C, form: Row) {
   if (!fresh) throw new UserError("That code was already used. Wait for the next one.", 401);
   await startSession(c, "admin");
   await audit(c.env, "samuel", "signed in", "session", "admin", ip(c));
+  c.executionCtx.waitUntil(textOwner(c.env, c.req.header("user-agent") ?? ""));
+}
+/** Tells Samuel about every admin sign-in. It runs after the response, so a failed text never blocks signing in. */
+async function textOwner(env: Env, agent: string) {
+  if (!env.OWNER_PHONES || mode(env, "SMS") === "off") return;
+  const device = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(agent)?.[0].replace("Macintosh", "Mac") ?? "unknown device";
+  const text = `Freelancer OS: admin sign-in, ${dateTime(now())}, ${device}. Not you? Sign out all devices in More and change your password.`;
+  await Promise.all(env.OWNER_PHONES.split(",").map(async (n) => {
+    let units = 0, error: string | null = null;
+    try { units = (await sendSms(env, parsePhone(n)!, text, env.SMS_ALERT_SENDER)).units; }
+    catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+      console.error(JSON.stringify({ msg: "sign-in alert not sent", error }));
+    }
+    await run(env, "INSERT INTO auth_sends (id, channel, units, ok, error, created_at) VALUES (?,?,?,?,?,?)", id(), "sms-alert", units, error ? 0 : 1, error, now());
+  }));
 }
 
 // ---------------------------------------------------------------- clients: one-time codes and links
@@ -93,7 +109,7 @@ async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: 
   try {
     if (channel !== "email") {
       const { limits } = await settings(env);
-      const n = (await one<{ n: number }>(env, "SELECT COUNT(*) AS n FROM auth_sends WHERE channel != 'email' AND ok=1 AND created_at > ?", later(-DAY)))!.n;
+      const n = (await one<{ n: number }>(env, "SELECT COUNT(*) AS n FROM auth_sends WHERE channel IN ('sms','whatsapp') AND ok=1 AND created_at > ?", later(-DAY)))!.n;
       if (n >= limits.authSmsPerDay) throw new Error("Daily limit for sign-in codes reached.");
     }
     if (mode(env, channel === "email" ? "EMAIL" : channel === "sms" ? "SMS" : "WHATSAPP") === "off") throw new Error("Channel is off.");

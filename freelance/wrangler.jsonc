@@ -21,6 +21,7 @@
     "EMAIL_FROM": "Samuel Maclar <hello@samuelmaclar.com>",
     "SMS_SENDER": "",
     "SMS_OTP_SENDER": "",
+    "SMS_ALERT_SENDER": "",
     "WHATSAPP_PHONE_ID": "",
     "GRAPH_VERSION": "v27.0",
     "VAPID_PUBLIC_KEY": ""
@@ -49,6 +50,7 @@
         "EMAIL_FROM": "Samuel Maclar <hello@samuelmaclar.com>",
         "SMS_SENDER": "",
         "SMS_OTP_SENDER": "",
+        "SMS_ALERT_SENDER": "",
         "WHATSAPP_PHONE_ID": "",
         "GRAPH_VERSION": "v27.0",
         "VAPID_PUBLIC_KEY": "BBmhmPGtctp36hnmYCYMq4Lxi_AQgW3dfadrkk-dyvBNPn4WYT1ssBRv4RtSPoSduKrxcsYd66UolJrEnzk2fzQ"
@@ -76,6 +78,7 @@
         "EMAIL_FROM": "Samuel Maclar <hello@samuelmaclar.com>",
         "SMS_SENDER": "",
         "SMS_OTP_SENDER": "Radiant OTP",
+        "SMS_ALERT_SENDER": "RadiantOS",
         "WHATSAPP_PHONE_ID": "",
         "GRAPH_VERSION": "v27.0",
         "VAPID_PUBLIC_KEY": "BNee9mmkWz-peBO55vCnWEKgK_rL95W0z-6sqhsxz30GYUfCorY09XGnIZsSs_-zJFn6x123p6OwnF8uqvHQQsE"

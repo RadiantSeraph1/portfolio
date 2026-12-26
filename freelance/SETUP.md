@@ -103,6 +103,7 @@ The free plan allows 100 emails a day and 3,000 a month, counting received ones.
 1. Get a sender ID approved for ordinary messages, and one approved for one-time codes. Codes sent under an ordinary sender ID are refused.
 2. Check the current price per SMS and set your monthly limit in Settings.
 3. Secret: `MNOTIFY_API_KEY`. In `wrangler.jsonc`: `SMS_SENDER` and `SMS_OTP_SENDER`.
+4. To get a text at each admin sign-in, add the secret `OWNER_PHONES` (your numbers, separated by commas) and set `SMS_ALERT_SENDER` to an approved ordinary sender ID.
 
 mNotify reaches Ghana, Senegal and Côte d'Ivoire only. The app refuses other numbers.
 

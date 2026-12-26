@@ -7,6 +7,8 @@ export interface Secrets {
   ADMIN_TOTP_SECRET: string;
   CODE_PEPPER: string;
   FORWARD_TO?: string;
+  /** Samuel's own numbers, comma-separated. Each gets a text when someone signs in to the admin side. */
+  OWNER_PHONES?: string;
   RESEND_API_KEY?: string;
   RESEND_WEBHOOK_SECRET?: string;
   PAYSTACK_SECRET_KEY?: string;
@@ -19,7 +21,7 @@ export interface Secrets {
 }
 type Vars =
   | "ENVIRONMENT" | "PORTAL_ORIGIN" | "ADMIN_ORIGIN" | "EMAIL_MODE" | "SMS_MODE" | "WHATSAPP_MODE" | "PAYSTACK_MODE"
-  | "EMAIL_FROM" | "SMS_SENDER" | "SMS_OTP_SENDER" | "WHATSAPP_PHONE_ID" | "GRAPH_VERSION" | "VAPID_PUBLIC_KEY";
+  | "EMAIL_FROM" | "SMS_SENDER" | "SMS_OTP_SENDER" | "SMS_ALERT_SENDER" | "WHATSAPP_PHONE_ID" | "GRAPH_VERSION" | "VAPID_PUBLIC_KEY";
 export type Env = Omit<Cloudflare.Env, Vars> & Record<Vars, string> & Secrets;
 
 export type Service = "EMAIL" | "SMS" | "WHATSAPP" | "PAYSTACK";

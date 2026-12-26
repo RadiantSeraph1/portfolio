@@ -16,12 +16,12 @@ async function post(env: Env, path: string, payload: object, fallbackUnits: numb
   return { providerId: r.summary._id, units: r.summary.credit_used ?? fallbackUnits };
 }
 
-export async function sendSms(env: Env, to: string, message: string): Promise<Sent> {
+export async function sendSms(env: Env, to: string, message: string, sender = env.SMS_SENDER): Promise<Sent> {
   const { parts } = smsParts(message);
   if (!smsReaches(to)) throw new ProviderError("mNotify only delivers to Ghana, Senegal and Côte d'Ivoire. Use email or WhatsApp for this number.");
   if (mode(env, "SMS") === "mock") return mockSend(env, "sms", to, null, message, parts);
-  if (!env.SMS_SENDER) throw new ProviderError("No approved SMS sender ID is set.");
-  return post(env, "sms/quick", { recipient: [local(to)], sender: env.SMS_SENDER, message, is_schedule: false, schedule_date: "" }, parts);
+  if (!sender) throw new ProviderError("No approved SMS sender ID is set.");
+  return post(env, "sms/quick", { recipient: [local(to)], sender, message, is_schedule: false, schedule_date: "" }, parts);
 }
 
 /** Codes must use mNotify's OTP endpoint and an OTP-approved sender; mNotify writes the wording. */

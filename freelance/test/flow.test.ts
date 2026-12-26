@@ -88,6 +88,19 @@ describe("one whole project", () => {
   });
 });
 
+describe("sign-in alerts", () => {
+  it("texts Samuel's numbers after a sign-in, and a failed text doesn't stop it", async () => {
+    await db.all("DELETE FROM auth_sends WHERE channel='sms-alert'");
+    await samuel();
+    expect((await lastMail("+233240000001")).body).toContain("admin sign-in");
+    expect(await db.all("SELECT ok FROM auth_sends WHERE channel='sms-alert' ORDER BY ok")).toEqual([{ ok: 0 }, { ok: 1 }]);
+    const before = await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='+233240000001'");
+    const wrong = await new Browser(env.ADMIN_ORIGIN).post("/login", { email: "owner@example.com", password: "wrong", code: "000000" });
+    expect(wrong.status).toBe(401);
+    expect(await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='+233240000001'")).toEqual(before);
+  });
+});
+
 describe("payments", () => {
   it("counts a repeated webhook once, even when copies arrive together", async () => {
     const p = await signedProject(admin, "Dup Lee", "dup@example.com");
