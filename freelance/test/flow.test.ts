@@ -96,18 +96,45 @@ describe("sign-in alerts", () => {
     expect((await lastMail("+233240000001")).body).toContain("Samuel signed in");
     expect(await db.all("SELECT ok FROM auth_sends WHERE channel='sms-alert' ORDER BY ok")).toEqual([{ ok: 0 }, { ok: 1 }]);
     const before = await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='+233240000001'");
-    const wrong = await new Browser(env.ADMIN_ORIGIN).post("/login", { email: "owner@example.com", password: "wrong", code: "000000" });
+    const wrong = await new Browser(env.ADMIN_ORIGIN).post("/login", { email: "owner@example.com", password: "wrong" });
     expect(wrong.status).toBe(401);
     expect(await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='+233240000001'")).toEqual(before);
   });
-  it("gives another admin their own login, recorded by name and removable", async () => {
+  it("lets another admin set up their own login once, recorded by name and removable", async () => {
     await db.all("DELETE FROM rate_limits");
-    const { totp: secret } = JSON.parse(env.TEAM!)[0];
-    const ama = new Browser(env.ADMIN_ORIGIN), code = await totp(secret, Math.floor(Date.now() / 30000));
-    // Another admin's password and phone don't work with Samuel's authenticator.
-    expect((await ama.post("/login", { email: "0240000009", password: env.TEST_PASSWORD, code: await totp(env.ADMIN_TOTP_SECRET, Math.floor(Date.now() / 30000)) })).status).toBe(401);
-    await ama.ok("/login", { email: "024 000 0009", password: env.TEST_PASSWORD, code });
+    const codeTo = async (to: string) => /code is (\d{6})/.exec((await lastMail(to)).body)![1]!;
+    const makeLink = async (b: Browser, key: string) => {
+      const r = await b.fetch(`/settings/people/${key}/link`, { method: "POST", headers: { origin: env.ADMIN_ORIGIN } });
+      return { status: r.status, path: /\/setup\/[\w-]+/.exec(await r.text())?.[0] ?? "" };
+    };
+    const old = (await makeLink(admin, "ama")).path, link = (await makeLink(admin, "ama")).path;
+    const ama = new Browser(env.ADMIN_ORIGIN), choice = { email: "ama@example.com", password: "a long password" };
+    // Nothing to sign in with yet, not even with Samuel's password.
+    expect((await ama.post("/login", { email: "0240000009", password: env.TEST_PASSWORD })).status).toBe(401);
+    expect((await ama.get(old)).text).toContain("expired");
+    // The number comes first, and it has to be hers.
+    expect((await ama.post(`${link}/login`, choice)).status).toBe(400);
+    expect((await ama.post(link, { phone: "0241112223" })).status).toBe(401);
+    await ama.ok(link, { phone: "024 000 0009" });
+    expect((await ama.post(`${link}/login`, { ...choice, password: "short" })).status).toBe(400);
+    expect((await ama.post(`${link}/login`, { ...choice, email: "owner@example.com" })).status).toBe(400);
+    await ama.ok(`${link}/login`, choice);
+    // Nothing is linked until the emailed code comes back.
+    expect(await db.one("SELECT * FROM admin_logins WHERE key='ama'")).toBeNull();
+    await ama.ok("/login/code", { code: await codeTo("ama@example.com") });
+    expect((await ama.get("/")).status).toBe(200);
+    expect((await ama.get(link)).text).toContain("expired");
     expect((await lastMail("+233240000001")).body).toContain("Ama signed in");
+    // She can't make a link for Samuel.
+    expect((await makeLink(ama, "samuel")).status).toBe(403);
+
+    // From then on: email or phone, password, emailed code. No set-up again.
+    const later = new Browser(env.ADMIN_ORIGIN);
+    for (const email of ["ama@example.com", "0240000009"]) {
+      await later.ok("/login", { email, password: choice.password });
+      await later.ok("/login/code", { code: await codeTo("ama@example.com") });
+      expect((await later.get("/")).status).toBe(200);
+    }
     const cid = idOf(await ama.ok("/clients", { name: "Made By Ama", email: "byama@example.com", phone: "", preferred_channel: "email" }));
     expect((await db.one("SELECT actor FROM audit_log WHERE entity='client' AND entity_id=?", cid)).actor).toBe("ama");
 
@@ -432,16 +459,25 @@ describe("access", () => {
     expect((await b.post("/login", { contact: "nobody@example.com", channel: "email" })).status).toBe(429);
   });
 
-  it("needs password and a fresh authenticator code for Samuel", async () => {
-    const { totp } = await import("../src/lib/crypto");
+  it("needs the password and then the emailed code for Samuel", async () => {
     await env.DB.prepare("DELETE FROM rate_limits").run();
     await env.DB.prepare("DELETE FROM settings WHERE key='totp-step'").run();
-    const code = await totp(env.ADMIN_TOTP_SECRET, Math.floor(Date.now() / 30000)), good = { email: "owner@example.com", password: env.TEST_PASSWORD, code };
-    const b = new Browser(env.ADMIN_ORIGIN);
+    const good = { email: "owner@example.com", password: env.TEST_PASSWORD }, b = new Browser(env.ADMIN_ORIGIN);
+    const sent = async () => (await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='owner@example.com' AND subject LIKE '%sign-in code'")).n;
+    const before = await sent();
     expect((await b.post("/login", { ...good, password: "wrong" })).status).toBe(401);
-    expect((await b.post("/login", { ...good, code: "000000" })).status).toBe(401);
+    expect(await sent()).toBe(before);
     await b.ok("/login", good);
-    expect((await new Browser(env.ADMIN_ORIGIN).post("/login", good)).error).toMatch(/already used/);
+    expect(await sent()).toBe(before + 1);
+    expect((await b.get("/")).to).toBe("/login");
+    expect((await b.post("/login/code", { code: "000000" })).status).toBe(401);
+    // If email is down, the authenticator app's code works in its place, once.
+    const code = await totp(env.ADMIN_TOTP_SECRET, Math.floor(Date.now() / 30000));
+    await b.ok("/login/code", { code });
+    expect((await b.get("/")).status).toBe(200);
+    const c = new Browser(env.ADMIN_ORIGIN);
+    await c.ok("/login", good);
+    expect((await c.post("/login/code", { code })).status).toBe(401);
   });
 });
 

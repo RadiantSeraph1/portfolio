@@ -4,7 +4,6 @@ import { createHmac } from "node:crypto";
 import { serve } from "../src/site";
 import type { Env } from "../src/env";
 import { one, all, saveSetting } from "../src/lib/db";
-import { totp } from "../src/lib/crypto";
 import { scheduled } from "../src/cron";
 
 export const env = raw as unknown as Env & { MIGRATIONS: any; TEST_PASSWORD: string };
@@ -66,12 +65,12 @@ export class Browser {
   }
 }
 
-let totpAt = Math.floor(Date.now() / 30000) - 1;
+const codeIn = async (to: string) => /code is (\d{6})/.exec((await lastMail(to)).body)![1]!;
 export async function samuel() {
   const b = new Browser(env.ADMIN_ORIGIN);
-  // Codes work once, so each test sign-in resets the marker rather than waiting 30 seconds.
-  await env.DB.prepare("DELETE FROM settings WHERE key='totp-step'").run();
-  await b.ok("/login", { email: "owner@example.com", password: env.TEST_PASSWORD, code: await totp(env.ADMIN_TOTP_SECRET, totpAt + 1) });
+  await env.DB.prepare("DELETE FROM rate_limits").run();
+  await b.ok("/login", { email: "owner@example.com", password: env.TEST_PASSWORD });
+  await b.ok("/login/code", { code: await codeIn("owner@example.com") });
   return b;
 }
 export const lastMail = (to: string) => db.one("SELECT * FROM mock_outbox WHERE recipient=? ORDER BY rowid DESC", to);

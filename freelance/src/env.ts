@@ -7,7 +7,7 @@ export interface Secrets {
   ADMIN_TOTP_SECRET: string;
   CODE_PEPPER: string;
   FORWARD_TO?: string;
-  /** Other admins, as JSON: [{"key":"ama","name":"Ama","phone":"024...","hash":"pbkdf2$...","totp":"..."}]. Taking someone out signs them out. */
+  /** Other admins, as JSON: [{"key":"ama","name":"Ama","phone":"024..."}]. Each chooses their own email and password. Taking someone out signs them out. */
   TEAM?: string;
   /** Samuel's own numbers, comma-separated. Each gets a text when someone signs in to the admin side. */
   OWNER_PHONES?: string;

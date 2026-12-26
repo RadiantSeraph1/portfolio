@@ -1,5 +1,5 @@
 import { type Context, Hono } from "hono";
-import { type App, OWNER, adminBySms, adminLogin, currentAdmin, endSession, requestAdminCode, verifyAdminCode } from "../auth";
+import { type App, OWNER, adminBySms, adminLogin, currentAdmin, endSession, requestAdminCode, setupLink, setupLogin, setupPhone, verifyAdminCode } from "../auth";
 import { form, go, sendFile } from "../http";
 import { all, audit, run } from "../lib/db";
 import { METHOD, dateTime, longDate, money, shortDate } from "../lib/format";
@@ -20,38 +20,62 @@ const door = (c: Context<App>, title: string, children: unknown) => c.html(
     <p class="wordmark">Samuel<br />Maclar</p>
     <main>{children}</main>
   </Doc>);
-admin.get("/login", (c) => (adminBySms(c.env) ? door(c, "Sign in", (
+admin.get("/login", (c) => door(c, "Sign in", (
   <>
-    <Head title="Sign in" sub="You'll get a code by text." />
+    <Head title="Sign in" />
+    <form method="post" action="/login">
+      <Input label="Email or phone number" name="email" autocomplete="username" autocapitalize="none" required />
+      <Input label="Password" name="password" type="password" autocomplete="current-password" required />
+      <button class="primary">Continue</button>
+    </form>
+    <p class="hint">Next, you'll get a 6-digit code by email.</p>
+    {adminBySms(c.env) && <div class="stack"><a class="button" href="/login/phone">Text me a code instead</a></div>}
+  </>)));
+admin.post("/login", async (c) => { await adminLogin(c, await form(c)); return go(c, "/login/code"); });
+admin.get("/login/phone", (c) => (adminBySms(c.env) ? door(c, "Sign in by text", (
+  <>
+    <Head title="Sign in by text" />
     <form method="post" action="/login/phone">
       <Input label="Phone number" name="phone" type="tel" inputmode="tel" autocomplete="tel" required />
       <button class="primary">Send code</button>
     </form>
-    <p class="hint"><a href="/login/password">Use password instead</a></p>
-  </>)) : c.redirect("/login/password")));
-admin.post("/login/phone", async (c) => { await requestAdminCode(c, await form(c)); return go(c, "/login/code"); });
+    <p class="hint"><a href="/login">Use email and password instead</a></p>
+  </>)) : c.redirect("/login")));
+admin.post("/login/phone", async (c) => { await requestAdminCode(c, await form(c)); return go(c, "/login/code?by=text"); });
 admin.get("/login/code", (c) => door(c, "Enter your code", (
   <>
-    <Head title="Enter your code" sub="If that's one of your numbers, a 6-digit code is on its way. It works once and expires in 10 minutes." />
+    <Head title="Enter your code" sub={c.req.query("by") === "text" ? "If that's a number I know, a 6-digit code is on its way by text. It works once and expires in 10 minutes." : "I've emailed you a 6-digit code. It works once and expires in 10 minutes. If you can't see it, check spam."} />
     <form method="post" action="/login/code">
       <Input label="Code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength={7} required autofocus />
       <button class="primary">Sign in</button>
     </form>
-    <p class="hint"><a href="/login">Send a new code</a></p>
+    <p class="hint"><a href="/login">Start again</a></p>
   </>)));
 admin.post("/login/code", async (c) => { await verifyAdminCode(c, String((await form(c)).code ?? "")); return go(c, "/"); });
-admin.get("/login/password", (c) => door(c, "Sign in", (
-  <>
-    <Head title="Sign in" />
-    <form method="post" action="/login">
-      <Input label="Email or phone number" name="email" autocomplete="username" required />
-      <Input label="Password" name="password" type="password" autocomplete="current-password" required />
-      <Input label="Code from your authenticator app" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required />
-      <button class="primary">Sign in</button>
-    </form>
-    {adminBySms(c.env) && <p class="hint"><a href="/login">Text me a code instead</a></p>}
-  </>)));
-admin.post("/login", async (c) => { await adminLogin(c, await form(c)); return go(c, "/"); });
+
+// A private link Samuel passes on: phone number, then email and password, then the emailed code. Once only.
+admin.get("/setup/:token", async (c) => {
+  const l = await setupLink(c.env, c.req.param("token")), to = `/setup/${c.req.param("token")}`;
+  if (!l) return door(c, "Link expired", <Head title="This link has expired" sub="Set-up links work once and last 3 days. If you've already chosen a password, sign in as usual." />);
+  return l.phone_ok ? door(c, "Choose your sign-in", (
+    <>
+      <Head title="Choose your sign-in" sub="You'll use these every time, so you only do this once." />
+      <form method="post" action={`${to}/login`}>
+        <Input label="Your email" name="email" type="email" autocomplete="username" required autofocus />
+        <Input label="Choose a password" name="password" type="password" autocomplete="new-password" minlength={10} required hint="At least 10 characters." />
+        <button class="primary">Email me a code</button>
+      </form>
+    </>)) : door(c, "Welcome", (
+    <>
+      <Head title={`Welcome, ${l.who.name}`} sub="Enter your phone number to set up your sign-in." />
+      <form method="post" action={to}>
+        <Input label="Phone number" name="phone" type="tel" inputmode="tel" autocomplete="tel" required autofocus />
+        <button class="primary">Continue</button>
+      </form>
+    </>));
+});
+admin.post("/setup/:token", async (c) => { await setupPhone(c, c.req.param("token"), await form(c)); return go(c, `/setup/${c.req.param("token")}`); });
+admin.post("/setup/:token/login", async (c) => { await setupLogin(c, c.req.param("token"), await form(c)); return go(c, "/login/code"); });
 
 admin.use(async (c, next) => {
   const a = await currentAdmin(c);

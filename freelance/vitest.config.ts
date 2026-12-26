@@ -7,7 +7,6 @@ const random = () => randomBytes(24).toString("hex");
 const password = random(), salt = randomBytes(16);
 const base32 = [...randomBytes(32)].map((n) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[n % 32]).join("");
 const ownerHash = `pbkdf2$100000$${salt.toString("base64url")}$${pbkdf2Sync(password, salt, 100000, 32, "sha256").toString("base64url")}`;
-const teamCode = [...base32].reverse().join("");
 
 export default defineConfig({
   plugins: [
@@ -21,7 +20,7 @@ export default defineConfig({
           ADMIN_PASSWORD_HASH: ownerHash,
           TEST_PASSWORD: password,
           ADMIN_TOTP_SECRET: base32,
-          TEAM: JSON.stringify([{ key: "ama", name: "Ama", phone: "0240000009", hash: ownerHash, totp: teamCode }]),
+          TEAM: JSON.stringify([{ key: "ama", name: "Ama", phone: "0240000009" }]),
           CODE_PEPPER: random(),
           PAYSTACK_SECRET_KEY: `sk_test_${random()}`,
           PAYSTACK_WEBHOOK_SECRET: "",

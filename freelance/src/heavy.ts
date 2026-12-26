@@ -15,6 +15,7 @@ export class Heavy extends DurableObject<Env> {
     return serve(request, this.env, this.ctx as unknown as ExecutionContext);
   }
   async checkPassword(password: string, hash: string) { return (await import("./lib/crypto")).verifyPassword(password, hash); }
+  async makePassword(password: string) { return (await import("./lib/crypto")).hashPassword(password); }
   async drawDocument(d: Row, sig?: Signature) { return (await import("./pdf")).documentPdf(this.env, d, sig); }
   async drawInvoice(inv: Row, client: Row) { return (await import("./pdf")).invoicePdf(this.env, inv, client); }
   async drawReceipt(r: Row, client: Row) { return (await import("./pdf")).receiptPdf(this.env, r, client); }

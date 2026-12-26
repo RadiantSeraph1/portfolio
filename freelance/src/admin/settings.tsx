@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { type App, OWNER, adminName, hasTeam } from "../auth";
+import { type App, OWNER, adminName, admins, hasTeam, makeSetupLink } from "../auth";
 import { type Env, UserError, mode } from "../env";
 import { form, go } from "../http";
 import { all, audit, one, run, saveSetting, settings } from "../lib/db";
@@ -44,6 +44,9 @@ export function settingsRoutes(app: Hono<App>) {
           <Row href="/settings/phone" title="Phone alerts" sub="Get told when something needs you" />
           <Row href="/settings/shortcuts" title="Apple Shortcuts" sub="Keys and step-by-step recipes" />
           <Row href="/settings/connections" title="Connections" sub="Email, payments, SMS and WhatsApp" />
+        </List></Section>
+        <Section title="Sign-in"><List>
+          <Row href="/settings/people" title="Who can sign in" sub="Change an email or password" />
         </List></Section>
         <Section title="Sign out"><div class="stack"><Act to="/logout" label="Sign out" /><Act to="/logout-all" label={c.var.me === OWNER && hasTeam(c.env) ? "Sign out everyone, on all devices" : "Sign out on all my devices"} /></div></Section>
       </div></>
@@ -150,6 +153,25 @@ export function settingsRoutes(app: Hono<App>) {
   });
   app.post("/push/test", async (c) => { await notify(c.env, "Alerts are working", "/settings/phone"); return go(c, "/settings/phone", "Test sent."); });
   app.post("/push/clear", async (c) => { await run(c.env, "DELETE FROM push_subscriptions"); return go(c, "/settings/phone", "Alerts are off."); });
+
+  // ------------------------------------------------------------ admins
+  const peoplePage = async (c: Parameters<typeof page>[0], made?: { name: string; link: string }) => {
+    const rows = await all(c.env, "SELECT key, email FROM admin_logins"), people = admins(c.env).filter((a) => c.var.me === OWNER || a.key === c.var.me);
+    return page(c, "more", "Who can sign in", (
+      <><Head title="Who can sign in" back={["/more", "More"]} sub="A set-up link lets that person choose their email and password. It works once, lasts 3 days, and cancels any earlier link." />
+        {made && <div class="next"><p><strong>{made.name}'s link. It won't be shown again, so send it only to them.</strong><code>{made.link}</code></p><button type="button" class="primary" data-copy={made.link}>Copy link</button></div>}
+        {people.map((a) => { const own = rows.find((r) => r.key === a.key); return (
+          <Section title={a.name}><p class="sub">{own ? `Signs in with ${own.email}` : a.key === OWNER ? "Signs in with the original password" : "Hasn't set up a sign-in yet"}</p><form method="post" action={`/settings/people/${a.key}/link`} data-native><button>{own || a.key === OWNER ? "Change email or password" : "Make a set-up link"}</button></form></Section>); })}</>
+    ));
+  };
+  app.get("/settings/people", (c) => peoplePage(c));
+  app.post("/settings/people/:key/link", async (c) => {
+    const key = c.req.param("key");
+    // Samuel can reset anyone. Everyone else can only change their own.
+    if (c.var.me !== OWNER && key !== c.var.me) throw new UserError("Only Samuel can do that.", 403);
+    // Shown once, straight in the response, like Shortcut keys.
+    return peoplePage(c, { name: adminName(c.env, key), link: await makeSetupLink(c.env, key, c.var.me) });
+  });
 
   // ------------------------------------------------------------ Shortcuts
   app.get("/settings/shortcuts", (c) => shortcutsPage(c));

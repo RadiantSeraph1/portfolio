@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Env } from "./env";
 import { UserError, mode } from "./env";
-import { type Row, audit, one, rateLimit, run, settings } from "./lib/db";
+import { type Row, all, audit, one, rateLimit, run, settings } from "./lib/db";
 import { DAY, HOUR, MIN, dateTime, later, now, parseEmail, parsePhone } from "./lib/format";
 import { heavy } from "./heavy";
 import { digits, hex, hmac, id, safeEqual, sha256, token, totpStep } from "./lib/crypto";
@@ -46,17 +46,30 @@ export const safeNext = (v: unknown) => (typeof v === "string" && /^\/(?![/\\])[
 
 // ---------------------------------------------------------------- Samuel
 
-interface Admin { key: string; name: string; phones: string[]; hash: string; totp: string }
+interface Admin { key: string; name: string; phones: string[] }
+interface Login extends Admin { emails: string[]; codeTo?: string; hash?: string; totp?: string }
 const phoneOrNull = (v: unknown) => { try { return parsePhone(v); } catch { return null; } };
 const ownerPhones = (env: Env) => (env.OWNER_PHONES ?? "").split(",").flatMap((n) => phoneOrNull(n) ?? []);
 /** Samuel first, then anyone he has given admin access. A broken TEAM value must never lock Samuel out. */
-function admins(env: Env): Admin[] {
+export function admins(env: Env): Admin[] {
   let team: Admin[] = [];
   try {
-    team = (JSON.parse(env.TEAM || "[]") as (Omit<Admin, "phones"> & { phone: string })[])
-      .filter((t) => t.key && t.key !== OWNER && t.hash && t.totp).map((t) => ({ ...t, phones: [phoneOrNull(t.phone) ?? []].flat() }));
+    team = (JSON.parse(env.TEAM || "[]") as { key: string; name: string; phone: string }[])
+      .filter((t) => t.key && t.key !== OWNER).map((t) => ({ key: t.key, name: t.name, phones: [phoneOrNull(t.phone) ?? []].flat() }));
   } catch { console.error(JSON.stringify({ msg: "TEAM is not valid JSON" })); }
-  return [{ key: OWNER, name: "Samuel", phones: ownerPhones(env), hash: env.ADMIN_PASSWORD_HASH, totp: env.ADMIN_TOTP_SECRET }, ...team];
+  return [{ key: OWNER, name: "Samuel", phones: ownerPhones(env) }, ...team];
+}
+/** The same people with what they sign in with: what they chose themselves, or for Samuel the server's own until he does. */
+async function logins(env: Env): Promise<Login[]> {
+  const rows = await all(env, "SELECT * FROM admin_logins");
+  return admins(env).map((a) => {
+    const own = rows.find((r) => r.key === a.key), owner = a.key === OWNER;
+    return {
+      ...a, totp: owner ? env.ADMIN_TOTP_SECRET : undefined, hash: own?.password_hash ?? (owner ? env.ADMIN_PASSWORD_HASH : undefined),
+      codeTo: own?.email ?? (owner ? env.FORWARD_TO || env.ADMIN_EMAIL : undefined),
+      emails: [own?.email, ...(owner ? [env.ADMIN_EMAIL, env.FORWARD_TO] : [])].flatMap((e) => (e ? [e.toLowerCase()] : [])),
+    };
+  });
 }
 export const OWNER = "samuel";
 export const adminName = (env: Env, key: string) => admins(env).find((a) => a.key === key)?.name ?? key;
@@ -67,24 +80,68 @@ export async function currentAdmin(c: C) {
   return s && admins(c.env).some((a) => a.key === key) ? { session: s, key: key as string } : null;
 }
 
+/** Email or phone, then password. The second step is a code sent to the address linked to that login. */
 export async function adminLogin(c: C, form: Row) {
   await rateLimit(c.env, `admin-ip:${ip(c)}`, 10, 15 * MIN);
-  const all = admins(c.env), typed = String(form.email ?? "").trim().toLowerCase(), phone = typed.includes("@") ? null : phoneOrNull(typed);
-  const found = (await safeEqual(typed, c.env.ADMIN_EMAIL.toLowerCase())) ? all[0] : phone ? all.find((a) => a.phones.includes(phone)) : undefined;
+  const people = await logins(c.env), typed = String(form.email ?? "").trim().toLowerCase(), phone = typed.includes("@") ? null : phoneOrNull(typed);
+  const found = people.find((p) => p.emails.includes(typed) || (phone && p.phones.includes(phone)));
   // An unknown name still costs a full password check, so timing gives nothing away.
-  const who = found ?? all[0]!;
-  const [passwordOk, step] = await Promise.all([
-    heavy(c.env).checkPassword(String(form.password ?? "").slice(0, 200), who.hash),
-    totpStep(who.totp, String(form.code ?? "").replace(/\s/g, "")),
-  ]);
-  if (!found || !passwordOk || step === null) {
+  const ok = await heavy(c.env).checkPassword(String(form.password ?? "").slice(0, 200), found?.hash ?? c.env.ADMIN_PASSWORD_HASH);
+  if (!found?.hash || !found.codeTo || !ok) {
     await audit(c.env, "unknown", "admin sign-in failed", "session", "admin", ip(c));
-    throw new UserError("That didn't match. Check the email or phone number, password and current code.", 401);
+    throw new UserError("That didn't match. Check the email or phone number and the password.", 401);
   }
-  // Each authenticator code works once.
-  const fresh = await one(c.env, "INSERT INTO settings (key, value) VALUES (?2, ?1) ON CONFLICT (key) DO UPDATE SET value=?1 WHERE CAST(value AS INTEGER) < ?1 RETURNING key", step, who.key === OWNER ? "totp-step" : `totp-step:${who.key}`);
-  if (!fresh) throw new UserError("That code was already used. Wait for the next one.", 401);
-  await startAdmin(c, who, "password");
+  await emailAdminCode(c, `admin-email:${found.key}`, found.key, found.codeTo);
+}
+async function emailAdminCode(c: C, contact: string, key: string, to: string) {
+  await rateLimit(c.env, `admin-email:${key}`, 6, 15 * MIN);
+  const code = await newAdminCode(c, contact);
+  c.executionCtx.waitUntil(deliverCode(c.env, "email", to, code, null, true));
+}
+/** Every admin code's contact starts with "admin", which keeps them apart from client codes: neither kind opens the other side. */
+async function newAdminCode(c: C, contact: string) {
+  const lid = id(), code = digits();
+  await run(c.env, "INSERT INTO login_codes (id, client_id, contact, code_hash, expires_at) VALUES (?,NULL,?,?,?)", lid, contact, await codeHash(c.env, lid, code), later(10 * MIN));
+  setCookie(c, cookieName(c, "login"), lid, cookieOptions(c, 600));
+  return code;
+}
+
+/** Makes a private link for choosing an email and password. A new link cancels the last one. */
+export async function makeSetupLink(env: Env, key: string, by: string) {
+  if (!admins(env).some((a) => a.key === key)) throw new UserError("That person doesn't have admin access.", 404);
+  const t = token(32);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM admin_links WHERE key=?").bind(key),
+    env.DB.prepare("INSERT INTO admin_links (token_hash, key, expires_at) VALUES (?,?,?)").bind(await sha256(t), key, later(3 * DAY)),
+  ]);
+  await audit(env, by, "set-up link made", "admin", key);
+  return `${env.ADMIN_ORIGIN}/setup/${t}`;
+}
+export async function setupLink(env: Env, t: string) {
+  const l = await one(env, "SELECT * FROM admin_links WHERE token_hash=? AND used_at IS NULL AND expires_at > ?", await sha256(t), now());
+  const who = l && admins(env).find((a) => a.key === l.key);
+  return l && who ? { ...l, who } as Row & { who: Admin } : null;
+}
+const mustLink = async (env: Env, t: string) => {
+  const l = await setupLink(env, t);
+  if (!l) throw new UserError("This link has expired or was already used. Ask Samuel for a new one.", 401);
+  return l;
+};
+export async function setupPhone(c: C, t: string, form: Row) {
+  await rateLimit(c.env, `setup-ip:${ip(c)}`, 10, HOUR);
+  const l = await mustLink(c.env, t);
+  if (!l.who.phones.includes(parsePhone(form.phone) ?? "")) throw new UserError("That isn't the number this link was made for.", 401);
+  await run(c.env, "UPDATE admin_links SET phone_ok=1 WHERE token_hash=?", l.token_hash);
+}
+export async function setupLogin(c: C, t: string, form: Row) {
+  await rateLimit(c.env, `setup-ip:${ip(c)}`, 10, HOUR);
+  const l = await mustLink(c.env, t), email = parseEmail(form.email), password = String(form.password ?? "");
+  if (!l.phone_ok) throw new UserError("Enter your phone number first.");
+  if (!email) throw new UserError("Enter your email address.");
+  if (password.length < 10 || password.length > 200) throw new UserError("Choose a password of at least 10 characters.");
+  if ((await logins(c.env)).some((p) => p.key !== l.key && p.emails.includes(email))) throw new UserError("That email can't be used here. Try another one.");
+  await run(c.env, "UPDATE admin_links SET email=?, password_hash=? WHERE token_hash=?", email, await heavy(c.env).makePassword(password), l.token_hash);
+  await emailAdminCode(c, `admin-setup:${l.token_hash}`, l.key, email);
 }
 async function startAdmin(c: C, who: Admin, how: string) {
   await startSession(c, "admin", undefined, who.key);
@@ -93,7 +150,7 @@ async function startAdmin(c: C, who: Admin, how: string) {
 }
 /** mNotify only takes codes from a sender ID it has approved for codes, so nothing offers them until there is one. */
 const smsCodes = (env: Env) => mode(env, "SMS") === "mock" || (mode(env, "SMS") === "live" && !!env.SMS_OTP_SENDER);
-/** Admins sign in with a code to their own number. The password and authenticator stay as a way in when SMS is down. */
+/** Admins sign in with a code to their own number. Email and password is the other way in. */
 export const adminBySms = (env: Env) => smsCodes(env) && admins(env).some((a) => a.phones.length > 0);
 /** Looks the same for any number, so it can't be used to find out whose they are. */
 export async function requestAdminCode(c: C, form: Row) {
@@ -101,23 +158,40 @@ export async function requestAdminCode(c: C, form: Row) {
   if (!phone) throw new UserError("Enter your phone number.");
   await rateLimit(env, `admin-code-ip:${ip(c)}`, 10, HOUR);
   await rateLimit(env, `admin-code:${phone}`, 4, 15 * MIN);
-  const lid = id(), code = digits();
-  // The prefix keeps these apart from client codes, so neither kind opens the other side.
-  await run(env, "INSERT INTO login_codes (id, client_id, contact, code_hash, expires_at) VALUES (?,NULL,?,?,?)", lid, `admin:${phone}`, await codeHash(env, lid, code), later(10 * MIN));
-  setCookie(c, cookieName(c, "login"), lid, cookieOptions(c, 600));
+  const code = await newAdminCode(c, `admin:${phone}`);
   if (adminBySms(env) && admins(env).some((a) => a.phones.includes(phone))) c.executionCtx.waitUntil(deliverCode(env, "sms", phone, code, null, true));
 }
 export async function verifyAdminCode(c: C, code: string) {
-  const l = await checkCode(c, code);
-  const used = await one(c.env, "UPDATE login_codes SET used_at=? WHERE id=? AND used_at IS NULL RETURNING id", now(), l.id);
-  // The number must still belong to an admin at the moment of signing in.
-  const who = admins(c.env).find((a) => a.phones.some((p) => l.contact === `admin:${p}`));
-  if (!used || !who || !adminBySms(c.env)) {
-    await audit(c.env, "unknown", "admin sign-in failed", "session", "admin", ip(c));
+  const env = c.env;
+  // Samuel's authenticator app still works in place of the emailed code, so an email outage can't lock him out.
+  const l = await checkCode(c, code, async (l) => {
+    const step = l.contact === `admin-email:${OWNER}` ? await totpStep(env.ADMIN_TOTP_SECRET, code.replace(/\D/g, "")) : null;
+    return step !== null && !!(await one(env, "INSERT INTO settings (key, value) VALUES ('totp-step', ?1) ON CONFLICT (key) DO UPDATE SET value=?1 WHERE CAST(value AS INTEGER) < ?1 RETURNING key", step));
+  });
+  const used = await one(env, "UPDATE login_codes SET used_at=? WHERE id=? AND used_at IS NULL RETURNING id", now(), l.id);
+  const [kind, value] = [l.contact.slice(0, l.contact.indexOf(":")), l.contact.slice(l.contact.indexOf(":") + 1)];
+  // Whoever it is must still be an admin at the moment of signing in.
+  let who: Admin | undefined;
+  if (used && kind === "admin" && adminBySms(env)) who = admins(env).find((a) => a.phones.includes(value));
+  if (used && kind === "admin-email") who = admins(env).find((a) => a.key === value);
+  if (used && kind === "admin-setup") {
+    const link = await one(env, "UPDATE admin_links SET used_at=?1 WHERE token_hash=?2 AND used_at IS NULL AND expires_at > ?1 AND email IS NOT NULL RETURNING *", now(), value);
+    who = link ? admins(env).find((a) => a.key === link.key) : undefined;
+    if (link && who) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO admin_logins (key, email, password_hash, set_at) VALUES (?1,?2,?3,?4) ON CONFLICT (key) DO UPDATE SET email=?2, password_hash=?3, set_at=?4").bind(who.key, link.email, link.password_hash, now()),
+        // A new password ends every session opened with the old one.
+        env.DB.prepare("DELETE FROM sessions WHERE kind='admin' AND COALESCE(contact, ?)=?").bind(OWNER, who.key),
+      ]);
+      await audit(env, who.key, "chose an email and password", "admin", who.key, link.email);
+    }
+  }
+  if (!who) {
+    await audit(env, "unknown", "admin sign-in failed", "session", "admin", ip(c));
     throw new UserError(EXPIRED, 401);
   }
   deleteCookie(c, cookieName(c, "login"), { path: "/", secure: secure(c) });
-  await startAdmin(c, who, "SMS code");
+  await startAdmin(c, who, kind === "admin" ? "SMS code" : "password and code");
 }
 /** Tells Samuel about every admin sign-in. It runs after the response, so a failed text never blocks signing in. */
 async function textOwner(env: Env, name: string, agent: string) {
@@ -161,7 +235,7 @@ export async function requestCode(c: C, form: Row) {
 }
 async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: string, code: string, link: string | null, owner = false) {
   // Counted apart, so clients asking for codes can never use up Samuel's own.
-  const kind = owner ? "sms-admin" : channel;
+  const kind = owner ? `${channel}-admin` : channel;
   let units = 0, error: string | null = null;
   try {
     if (channel !== "email") {
@@ -170,7 +244,7 @@ async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: 
       if (n >= limits.authSmsPerDay) throw new Error("Daily limit for sign-in codes reached.");
     }
     if (mode(env, channel === "email" ? "EMAIL" : channel === "sms" ? "SMS" : "WHATSAPP") === "off") throw new Error("Channel is off.");
-    const text = `Your sign-in code is ${code}\n\nOr open this link to sign in:\n${link}\n\nBoth work once and stop working after 10 minutes. If you didn't ask for this, you can ignore it.`;
+    const text = owner ? `Your admin sign-in code is ${code}\n\nIt works once and stops working after 10 minutes. If you didn't try to sign in, someone may know your password: sign in and change it.` : `Your sign-in code is ${code}\n\nOr open this link to sign in:\n${link}\n\nBoth work once and stop working after 10 minutes. If you didn't ask for this, you can ignore it.`;
     const sent = channel === "email" ? await sendEmail(env, { id: id(), to, subject: `${code} is your sign-in code`, text, html: emailHtml(text) })
       : channel === "sms" ? await sendSmsCode(env, to, code) : await sendWhatsAppCode(env, to, code);
     units = sent.units;
@@ -184,13 +258,13 @@ export const codeChannels = (env: Env) => ({ email: mode(env, "EMAIL") !== "off"
 export const canText = smsReaches;
 
 const EXPIRED = "That code is wrong or has expired. Ask for a new one.";
-async function checkCode(c: C, code: string): Promise<Row> {
+async function checkCode(c: C, code: string, orElse?: (l: Row) => Promise<boolean>): Promise<Row> {
   const lid = getCookie(c, cookieName(c, "login"));
   if (!lid) throw new UserError(EXPIRED, 401);
   await rateLimit(c.env, `verify-ip:${ip(c)}`, 30, HOUR);
   // Counting the attempt first means parallel guesses can't get more than five tries.
   const l = await one(c.env, "UPDATE login_codes SET attempts = attempts + 1 WHERE id=? AND used_at IS NULL AND attempts < 5 AND expires_at > ? RETURNING *", lid, now());
-  if (!l || !(await safeEqual(await codeHash(c.env, lid, code.replace(/\D/g, "")), l.code_hash))) throw new UserError(EXPIRED, 401);
+  if (!l || !((await safeEqual(await codeHash(c.env, lid, code.replace(/\D/g, "")), l.code_hash)) || (await orElse?.(l)))) throw new UserError(EXPIRED, 401);
   return l;
 }
 export async function verifyCode(c: C, code: string) { await finishLogin(c, await checkCode(c, code)); }
