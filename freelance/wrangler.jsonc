@@ -69,7 +69,7 @@
         "ENVIRONMENT": "production",
         "PORTAL_ORIGIN": "https://freelance.samuelmaclar.com",
         "ADMIN_ORIGIN": "https://admin.freelance.samuelmaclar.com",
-        "EMAIL_MODE": "off",
+        "EMAIL_MODE": "live",
         "SMS_MODE": "off",
         "WHATSAPP_MODE": "off",
         "PAYSTACK_MODE": "off",
@@ -78,10 +78,10 @@
         "SMS_OTP_SENDER": "",
         "WHATSAPP_PHONE_ID": "",
         "GRAPH_VERSION": "v27.0",
-        "VAPID_PUBLIC_KEY": ""
+        "VAPID_PUBLIC_KEY": "BNee9mmkWz-peBO55vCnWEKgK_rL95W0z-6sqhsxz30GYUfCorY09XGnIZsSs_-zJFn6x123p6OwnF8uqvHQQsE"
       },
       "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
-      "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os", "database_id": "REPLACE_WITH_PRODUCTION_ID", "migrations_dir": "migrations" }],
+      "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os", "database_id": "a8339889-5991-4982-bb7a-f2a858a5139c", "migrations_dir": "migrations" }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os" }]
     }
   }
