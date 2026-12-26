@@ -435,27 +435,30 @@ describe("access", () => {
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
   });
 
-  it("expires codes and links, and allows each only once", async () => {
+  it("expires codes, and allows each only once", async () => {
     await addClient(admin, "Log In", "login@example.com");
-    const b = new Browser(env.PORTAL_ORIGIN);
-    const ask = async () => { await env.DB.prepare("DELETE FROM rate_limits").run(); await b.ok("/login", { contact: "login@example.com", channel: "email", next: "//evil.com" }); return (await lastMail("login@example.com")).body as string; };
+    const b = new Browser(env.PORTAL_ORIGIN), code = (body: string) => /code is (\d{6})/.exec(body)![1]!;
+    const ask = async () => {
+      await env.DB.prepare("DELETE FROM rate_limits").run();
+      // Nobody can be sent to another site after signing in.
+      expect(await b.ok("/login", { contact: "login@example.com", channel: "email", next: "//evil.com" })).toBe("/login/code?next=%2F");
+      return (await lastMail("login@example.com")).body as string;
+    };
     let body = await ask();
-    const link = (s: string) => new URL(/http\S+/.exec(s)![0]);
-    expect(link(body).searchParams.get("next")).toBe("/");
+    expect(body).toContain("Hello Log,");
+    expect(body).not.toContain("http"); // a random link in a code email looks like a scam to spam filters
     await env.DB.prepare("UPDATE login_codes SET expires_at='2020-01-01'").run();
-    expect((await b.post("/login/code", { code: /(\d{6})/.exec(body)![1]! })).status).toBe(401);
-    expect((await b.get(link(body).pathname)).text).toContain("expired");
-    expect((await b.post(link(body).pathname)).status).toBe(401);
+    expect((await b.post("/login/code", { code: code(body) })).status).toBe(401);
 
     body = await ask();
-    expect((await b.get(link(body).pathname)).text).toContain("Continue"); // looking doesn't use it up
-    await b.ok(link(body).pathname);
-    expect((await new Browser(env.PORTAL_ORIGIN).post(link(body).pathname)).status).toBe(401);
-    expect((await b.post("/login/code", { code: /(\d{6})/.exec(body)![1]! })).status).toBe(401); // the code went with it
+    const other = new Browser(env.PORTAL_ORIGIN);
+    other.cookies = new Map(b.cookies);
+    await b.ok("/login/code", { code: code(body) });
+    expect((await other.post("/login/code", { code: code(body) })).status).toBe(401);
 
     body = await ask();
     for (let i = 0; i < 5; i++) await b.post("/login/code", { code: "000000" });
-    expect((await b.post("/login/code", { code: /(\d{6})/.exec(body)![1]! })).status).toBe(401); // locked after five
+    expect((await b.post("/login/code", { code: code(body) })).status).toBe(401); // locked after five
   });
 
   it("gives nothing away about unknown addresses, and limits requests", async () => {

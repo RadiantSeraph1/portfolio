@@ -283,5 +283,5 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 export function emailHtml(body: string) {
   const paras = esc(body).split(/\n{2,}/).map((p) =>
     `<p style="margin:0 0 16px">${p.replace(/\n/g, "<br>").replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1b1a17;font-weight:600">${u}</a>`)}</p>`);
-  return `<!doctype html><html lang="en"><body style="margin:0;background:#ffffff"><div style="max-width:560px;margin:0 auto;padding:32px 20px;font:16px/1.55 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1b1a17">${paras.join("")}<p style="margin:28px 0 0;padding-top:16px;border-top:1px solid #e2dfd8;color:#5e594f;font-size:14px">Samuel Maclar<br>hello@samuelmaclar.com</p></div></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Samuel Maclar</title></head><body style="margin:0;background:#ffffff"><div style="max-width:560px;margin:0 auto;padding:32px 20px;font:16px/1.55 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1b1a17">${paras.join("")}<p style="margin:28px 0 0;padding-top:16px;border-top:1px solid #e2dfd8;color:#5e594f;font-size:14px">Samuel Maclar, full-stack developer<br><a href="https://samuelmaclar.com" style="color:#5e594f">samuelmaclar.com</a></p></div></body></html>`;
 }

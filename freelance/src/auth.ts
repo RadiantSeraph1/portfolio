@@ -96,7 +96,7 @@ export async function adminLogin(c: C, form: Row) {
 async function emailAdminCode(c: C, contact: string, key: string, to: string) {
   await rateLimit(c.env, `admin-email:${key}`, 6, 15 * MIN);
   const code = await newAdminCode(c, contact);
-  c.executionCtx.waitUntil(deliverCode(c.env, "email", to, code, null, true));
+  c.executionCtx.waitUntil(deliverCode(c.env, "email", to, code, { owner: true }));
 }
 /** Every admin code's contact starts with "admin", which keeps them apart from client codes: neither kind opens the other side. */
 async function newAdminCode(c: C, contact: string) {
@@ -159,7 +159,7 @@ export async function requestAdminCode(c: C, form: Row) {
   await rateLimit(env, `admin-code-ip:${ip(c)}`, 10, HOUR);
   await rateLimit(env, `admin-code:${phone}`, 4, 15 * MIN);
   const code = await newAdminCode(c, `admin:${phone}`);
-  if (adminBySms(env) && admins(env).some((a) => a.phones.includes(phone))) c.executionCtx.waitUntil(deliverCode(env, "sms", phone, code, null, true));
+  if (adminBySms(env) && admins(env).some((a) => a.phones.includes(phone))) c.executionCtx.waitUntil(deliverCode(env, "sms", phone, code, { owner: true }));
 }
 export async function verifyAdminCode(c: C, code: string) {
   const env = c.env;
@@ -209,7 +209,7 @@ async function textOwner(env: Env, name: string, agent: string) {
   }));
 }
 
-// ---------------------------------------------------------------- clients: one-time codes and links
+// ---------------------------------------------------------------- clients: one-time codes
 
 const codeHash = async (env: Env, lid: string, code: string) => hex(await hmac("SHA-256", env.CODE_PEPPER, `${lid}:${code}`));
 
@@ -226,14 +226,14 @@ export async function requestCode(c: C, form: Row) {
   await rateLimit(env, `code-ip:${ip(c)}`, 15, HOUR);
   await rateLimit(env, `code:${contact}`, 4, 15 * MIN);
   const client = await one(env, channel === "email" ? "SELECT * FROM clients WHERE lower(email)=? AND status != 'archived'" : "SELECT * FROM clients WHERE phone=? AND status != 'archived'", contact);
-  const lid = id(), code = digits(), link = channel === "email" ? token() : null;
-  await run(env, "INSERT INTO login_codes (id, client_id, contact, code_hash, link_hash, expires_at) VALUES (?,?,?,?,?,?)",
-    lid, client?.id ?? null, contact, await codeHash(env, lid, code), link && (await sha256(link)), later(10 * MIN));
+  const lid = id(), code = digits();
+  await run(env, "INSERT INTO login_codes (id, client_id, contact, code_hash, expires_at) VALUES (?,?,?,?,?)",
+    lid, client?.id ?? null, contact, await codeHash(env, lid, code), later(10 * MIN));
   setCookie(c, cookieName(c, "login"), lid, cookieOptions(c, 600));
-  if (client) c.executionCtx.waitUntil(deliverCode(env, channel, contact, code, link && `${env.PORTAL_ORIGIN}/login/${link}?next=${encodeURIComponent(safeNext(form.next))}`));
+  if (client) c.executionCtx.waitUntil(deliverCode(env, channel, contact, code, { name: client.name.split(" ")[0] }));
   return { contact, channel };
 }
-async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: string, code: string, link: string | null, owner = false) {
+async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: string, code: string, { owner = false, name = "" }) {
   // Counted apart, so clients asking for codes can never use up Samuel's own.
   const kind = owner ? `${channel}-admin` : channel;
   let units = 0, error: string | null = null;
@@ -244,8 +244,10 @@ async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: 
       if (n >= limits.authSmsPerDay) throw new Error("Daily limit for sign-in codes reached.");
     }
     if (mode(env, channel === "email" ? "EMAIL" : channel === "sms" ? "SMS" : "WHATSAPP") === "off") throw new Error("Channel is off.");
-    const text = owner ? `Your admin sign-in code is ${code}\n\nIt works once and stops working after 10 minutes. If you didn't try to sign in, someone may know your password: sign in and change it.` : `Your sign-in code is ${code}\n\nOr open this link to sign in:\n${link}\n\nBoth work once and stop working after 10 minutes. If you didn't ask for this, you can ignore it.`;
-    const sent = channel === "email" ? await sendEmail(env, { id: id(), to, subject: `${code} is your sign-in code`, text, html: emailHtml(text) })
+    // Says who it's from, what it's for and why it came, and has no long link: a bare code and a random link look like a scam to a spam filter.
+    const text = owner ? `Your admin sign-in code is ${code}\n\nEnter it on the Freelancer OS page you're signing in to. It works once and stops working after 10 minutes.\n\nIf you didn't try to sign in, someone may know your password: sign in and change it.`
+      : `Hello ${name},\n\nYour sign-in code is ${code}\n\nEnter it on the page where you asked for it, to see your project, documents and invoices with Samuel Maclar. It works once and stops working after 10 minutes.\n\nIf you didn't ask for this, you can ignore it.`;
+    const sent = channel === "email" ? await sendEmail(env, { id: id(), to, subject: owner ? `${code} is your Freelancer OS sign-in code` : `${code} is your code to sign in to your project with Samuel Maclar`, text, html: emailHtml(text) })
       : channel === "sms" ? await sendSmsCode(env, to, code) : await sendWhatsAppCode(env, to, code);
     units = sent.units;
   } catch (e) {
@@ -268,13 +270,6 @@ async function checkCode(c: C, code: string, orElse?: (l: Row) => Promise<boolea
   return l;
 }
 export async function verifyCode(c: C, code: string) { await finishLogin(c, await checkCode(c, code)); }
-export const peekLink = async (env: Env, link: string) => one(env, "SELECT id FROM login_codes WHERE link_hash=? AND used_at IS NULL AND expires_at > ?", await sha256(link), now());
-export async function verifyLink(c: C, link: string) {
-  await rateLimit(c.env, `verify-ip:${ip(c)}`, 30, HOUR);
-  const l = await one(c.env, "SELECT * FROM login_codes WHERE link_hash=? AND used_at IS NULL AND attempts < 5 AND expires_at > ?", await sha256(link), now());
-  if (!l) throw new UserError("That link has expired or was already used. Ask for a new one.", 401);
-  await finishLogin(c, l);
-}
 async function finishLogin(c: C, l: Row) {
   const used = await one(c.env, "UPDATE login_codes SET used_at=? WHERE id=? AND used_at IS NULL RETURNING id", now(), l.id);
   // The address must still belong to the same client at the moment of signing in.

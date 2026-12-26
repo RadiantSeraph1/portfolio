@@ -1,6 +1,6 @@
 import { type Context, Hono } from "hono";
 import type { Child, FC } from "hono/jsx";
-import { type App, codeChannels, currentSession, endSession, ip, peekLink, requestCode, safeNext, verifyCode, verifyLink } from "../auth";
+import { type App, codeChannels, currentSession, endSession, ip, requestCode, safeNext, verifyCode } from "../auth";
 import { UserError, mode } from "../env";
 import { checkUpload, flash, form, go, pdf, sendFile } from "../http";
 import { type Row as Rec, all, audit, must, one, rateLimit, run, settings } from "../lib/db";
@@ -52,7 +52,7 @@ portal.post("/login", async (c) => {
 });
 portal.get("/login/code", (c) => door(c, "Enter your code", (
   <>
-    <Head title="Enter your code" sub="If that address is one I have for you, a 6-digit code is on its way. It works once and expires in 10 minutes." />
+    <Head title="Enter your code" sub="If that address is one I have for you, a 6-digit code is on its way. It works once and expires in 10 minutes. If you can't see the email, check your spam or junk folder." />
     <form method="post" action="/login/code">
       <input type="hidden" name="next" value={safeNext(c.req.query("next"))} />
       <Input label="Code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength={7} required autofocus />
@@ -62,12 +62,6 @@ portal.get("/login/code", (c) => door(c, "Enter your code", (
   </>
 )));
 portal.post("/login/code", async (c) => { const f = await form(c); await verifyCode(c, String(f.code ?? "")); return go(c, safeNext(f.next)); });
-// Opening the link only shows a button. Mail scanners that follow links can't use up the sign-in.
-portal.get("/login/:link", async (c) => (await peekLink(c.env, c.req.param("link")))
-  ? door(c, "Sign in", <><Head title="Sign in" sub="You opened your sign-in link." /><Act to={`/login/${c.req.param("link")}`} label="Continue" kind="primary" fields={{ next: safeNext(c.req.query("next")) }} /></>)
-  : door(c, "Link expired", <><Head title="This link has expired" sub="Sign-in links work once and last 10 minutes." /><a class="button primary" href="/login">Get a new one</a></>));
-portal.post("/login/:link", async (c) => { const f = await form(c); await verifyLink(c, c.req.param("link")); return go(c, safeNext(f.next)); });
-
 // ---------------------------------------------------------------- practice checkout, only when Paystack is mocked
 portal.use("/mock-checkout/*", async (c, next) => { if (mode(c.env, "PAYSTACK") !== "mock") throw new UserError("Not found.", 404); await next(); });
 portal.get("/mock-checkout/:ref", async (c) => {
