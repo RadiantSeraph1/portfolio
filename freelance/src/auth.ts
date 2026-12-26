@@ -67,9 +67,11 @@ async function startAdmin(c: C, how: string) {
   await audit(c.env, "samuel", "signed in", "session", "admin", `${ip(c)}, ${how}`);
   c.executionCtx.waitUntil(textOwner(c.env, c.req.header("user-agent") ?? ""));
 }
+/** mNotify only takes codes from a sender ID it has approved for codes, so nothing offers them until there is one. */
+const smsCodes = (env: Env) => mode(env, "SMS") === "mock" || (mode(env, "SMS") === "live" && !!env.SMS_OTP_SENDER);
 const ownerPhones = (env: Env) => (env.OWNER_PHONES ?? "").split(",").flatMap((n) => parsePhone(n) ?? []);
 /** Samuel signs in with a code to one of his own numbers. The password and authenticator stay as a way in when SMS is down. */
-export const adminBySms = (env: Env) => mode(env, "SMS") !== "off" && ownerPhones(env).length > 0;
+export const adminBySms = (env: Env) => smsCodes(env) && ownerPhones(env).length > 0;
 /** Looks the same for any number, so it can't be used to find out which ones are Samuel's. */
 export async function requestAdminCode(c: C, form: Row) {
   const env = c.env, phone = parsePhone(form.phone);
@@ -95,7 +97,7 @@ export async function verifyAdminCode(c: C, code: string) {
 }
 /** Tells Samuel about every admin sign-in. It runs after the response, so a failed text never blocks signing in. */
 async function textOwner(env: Env, agent: string) {
-  if (!adminBySms(env)) return;
+  if (mode(env, "SMS") === "off") return;
   const device = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(agent)?.[0].replace("Macintosh", "Mac") ?? "unknown device";
   const text = `Freelancer OS: admin sign-in, ${dateTime(now())}, ${device}. Not you? Open More and sign out on all devices.`;
   await Promise.all(ownerPhones(env).map(async (n) => {
@@ -154,7 +156,7 @@ async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: 
   }
   await run(env, "INSERT INTO auth_sends (id, channel, units, ok, error, created_at) VALUES (?,?,?,?,?,?)", id(), kind, units, error ? 0 : 1, error, now());
 }
-export const codeChannels = (env: Env) => ({ email: mode(env, "EMAIL") !== "off", sms: mode(env, "SMS") !== "off", whatsapp: mode(env, "WHATSAPP") !== "off" });
+export const codeChannels = (env: Env) => ({ email: mode(env, "EMAIL") !== "off", sms: smsCodes(env), whatsapp: mode(env, "WHATSAPP") !== "off" });
 export const canText = smsReaches;
 
 const EXPIRED = "That code is wrong or has expired. Ask for a new one.";

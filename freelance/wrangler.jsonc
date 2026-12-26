@@ -77,7 +77,7 @@
         "PAYSTACK_MODE": "live",
         "EMAIL_FROM": "Samuel Maclar <hello@samuelmaclar.com>",
         "SMS_SENDER": "",
-        "SMS_OTP_SENDER": "Radiant OTP",
+        "SMS_OTP_SENDER": "",
         "SMS_ALERT_SENDER": "RadiantOS",
         "WHATSAPP_PHONE_ID": "",
         "GRAPH_VERSION": "v27.0",
