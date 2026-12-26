@@ -1,5 +1,5 @@
-import { Hono } from "hono";
-import { type App, adminLogin, currentSession, endSession } from "../auth";
+import { type Context, Hono } from "hono";
+import { type App, adminBySms, adminLogin, currentSession, endSession, requestAdminCode, verifyAdminCode } from "../auth";
 import { form, go, sendFile } from "../http";
 import { all, audit, run } from "../lib/db";
 import { METHOD, dateTime, longDate, money, shortDate } from "../lib/format";
@@ -15,19 +15,42 @@ import { settingsRoutes } from "./settings";
 
 export const admin = new Hono<App>();
 
-admin.get("/login", (c) => c.html(
-  <Doc title="Sign in · Freelance" surface="admin" body="signin">
+const door = (c: Context<App>, title: string, children: unknown) => c.html(
+  <Doc title={`${title} · Freelance`} surface="admin" body="signin">
     <p class="wordmark">Samuel<br />Maclar</p>
-    <main>
-      <Head title="Sign in" />
-      <form method="post" action="/login">
-        <Input label="Email" name="email" type="email" autocomplete="username" required />
-        <Input label="Password" name="password" type="password" autocomplete="current-password" required />
-        <Input label="Code from your authenticator app" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required />
-        <button class="primary">Sign in</button>
-      </form>
-    </main>
-  </Doc>));
+    <main>{children}</main>
+  </Doc>);
+admin.get("/login", (c) => (adminBySms(c.env) ? door(c, "Sign in", (
+  <>
+    <Head title="Sign in" sub="You'll get a code by text." />
+    <form method="post" action="/login/phone">
+      <Input label="Phone number" name="phone" type="tel" inputmode="tel" autocomplete="tel" required />
+      <button class="primary">Send code</button>
+    </form>
+    <p class="hint"><a href="/login/password">Use password instead</a></p>
+  </>)) : c.redirect("/login/password")));
+admin.post("/login/phone", async (c) => { await requestAdminCode(c, await form(c)); return go(c, "/login/code"); });
+admin.get("/login/code", (c) => door(c, "Enter your code", (
+  <>
+    <Head title="Enter your code" sub="If that's one of your numbers, a 6-digit code is on its way. It works once and expires in 10 minutes." />
+    <form method="post" action="/login/code">
+      <Input label="Code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength={7} required autofocus />
+      <button class="primary">Sign in</button>
+    </form>
+    <p class="hint"><a href="/login">Send a new code</a></p>
+  </>)));
+admin.post("/login/code", async (c) => { await verifyAdminCode(c, String((await form(c)).code ?? "")); return go(c, "/"); });
+admin.get("/login/password", (c) => door(c, "Sign in", (
+  <>
+    <Head title="Sign in" />
+    <form method="post" action="/login">
+      <Input label="Email" name="email" type="email" autocomplete="username" required />
+      <Input label="Password" name="password" type="password" autocomplete="current-password" required />
+      <Input label="Code from your authenticator app" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required />
+      <button class="primary">Sign in</button>
+    </form>
+    {adminBySms(c.env) && <p class="hint"><a href="/login">Text me a code instead</a></p>}
+  </>)));
 admin.post("/login", async (c) => { await adminLogin(c, await form(c)); return go(c, "/"); });
 
 admin.use(async (c, next) => {

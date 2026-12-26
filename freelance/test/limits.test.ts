@@ -86,8 +86,8 @@ describe("free plan limits", () => {
 
   it("passes each address to its own app inside the Durable Object, and nothing else", async () => {
     const open = async (url: string, headers = {}) => { const r = await worker.fetch(new Request(url, { redirect: "manual", headers }), env); return { status: r.status, text: await r.text(), to: r.headers.get("location") }; };
-    expect((await open(`${env.ADMIN_ORIGIN}/login`)).text).toContain("authenticator");
-    expect((await open(`${env.PORTAL_ORIGIN}/login`)).text).not.toContain("authenticator");
+    expect((await open(`${env.ADMIN_ORIGIN}/login`)).text).toContain("/login/phone");
+    expect((await open(`${env.PORTAL_ORIGIN}/login`)).text).not.toContain("/login/phone");
     expect(await open(`${env.ADMIN_ORIGIN}/money`)).toMatchObject({ status: 302, to: "/login" });
     expect((await open("https://elsewhere.example/login")).status).toBe(404);
     const cookie = [...admin.cookies].map(([k, v]) => `${k}=${v}`).join("; ");

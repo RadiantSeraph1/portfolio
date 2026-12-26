@@ -99,6 +99,37 @@ describe("sign-in alerts", () => {
     expect(wrong.status).toBe(401);
     expect(await db.one("SELECT COUNT(*) AS n FROM mock_outbox WHERE recipient='+233240000001'")).toEqual(before);
   });
+  it("lets Samuel in with a code to his own number, and nobody else", async () => {
+    await db.all("DELETE FROM rate_limits");
+    const codeFor = async (n: string) => /code is (\d{6})/.exec((await db.one("SELECT body FROM mock_outbox WHERE recipient=? AND channel='sms-code' ORDER BY rowid DESC", n))?.body ?? "")?.[1];
+    const me = new Browser(env.ADMIN_ORIGIN);
+    await me.ok("/login/phone", { phone: "024 000 0001" });
+    const code = (await codeFor("+233240000001"))!;
+    // The same code and cookie are worthless on the client side.
+    const portal = new Browser(env.PORTAL_ORIGIN);
+    portal.cookies = new Map(me.cookies);
+    expect((await me.post("/login/code", { code: code === "111111" ? "222222" : "111111" })).status).toBe(401);
+    await me.ok("/login/code", { code });
+    expect((await me.get("/")).status).toBe(200);
+    expect((await portal.post("/login/code", { code })).status).toBe(401);
+    const again = new Browser(env.ADMIN_ORIGIN);
+    again.cookies = new Map(portal.cookies);
+    expect((await again.post("/login/code", { code })).status).toBe(401);
+
+    // A stranger sees the same page, but nothing is sent.
+    const stranger = new Browser(env.ADMIN_ORIGIN);
+    await stranger.ok("/login/phone", { phone: "0241112223" });
+    expect(await codeFor("+233241112223")).toBeUndefined();
+
+    // A client's own code doesn't open the admin side.
+    await addClient(await samuel(), "Phone Client", "phone@example.com", "0241112224");
+    const client = new Browser(env.PORTAL_ORIGIN);
+    await client.ok("/login", { contact: "0241112224", channel: "sms" });
+    const sneaky = new Browser(env.ADMIN_ORIGIN);
+    sneaky.cookies = new Map(client.cookies);
+    expect((await sneaky.post("/login/code", { code: (await codeFor("+233241112224"))! })).status).toBe(401);
+    expect((await sneaky.get("/")).to).toBe("/login");
+  });
 });
 
 describe("payments", () => {

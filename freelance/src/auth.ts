@@ -60,18 +60,47 @@ export async function adminLogin(c: C, form: Row) {
   // Each authenticator code works once.
   const fresh = await one(c.env, "INSERT INTO settings (key, value) VALUES ('totp-step', ?1) ON CONFLICT (key) DO UPDATE SET value=?1 WHERE CAST(value AS INTEGER) < ?1 RETURNING key", step);
   if (!fresh) throw new UserError("That code was already used. Wait for the next one.", 401);
+  await startAdmin(c, "password");
+}
+async function startAdmin(c: C, how: string) {
   await startSession(c, "admin");
-  await audit(c.env, "samuel", "signed in", "session", "admin", ip(c));
+  await audit(c.env, "samuel", "signed in", "session", "admin", `${ip(c)}, ${how}`);
   c.executionCtx.waitUntil(textOwner(c.env, c.req.header("user-agent") ?? ""));
+}
+const ownerPhones = (env: Env) => (env.OWNER_PHONES ?? "").split(",").flatMap((n) => parsePhone(n) ?? []);
+/** Samuel signs in with a code to one of his own numbers. The password and authenticator stay as a way in when SMS is down. */
+export const adminBySms = (env: Env) => mode(env, "SMS") !== "off" && ownerPhones(env).length > 0;
+/** Looks the same for any number, so it can't be used to find out which ones are Samuel's. */
+export async function requestAdminCode(c: C, form: Row) {
+  const env = c.env, phone = parsePhone(form.phone);
+  if (!phone) throw new UserError("Enter your phone number.");
+  await rateLimit(env, `admin-code-ip:${ip(c)}`, 10, HOUR);
+  await rateLimit(env, `admin-code:${phone}`, 4, 15 * MIN);
+  const lid = id(), code = digits();
+  // The prefix keeps these apart from client codes, so neither kind opens the other side.
+  await run(env, "INSERT INTO login_codes (id, client_id, contact, code_hash, expires_at) VALUES (?,NULL,?,?,?)", lid, `admin:${phone}`, await codeHash(env, lid, code), later(10 * MIN));
+  setCookie(c, cookieName(c, "login"), lid, cookieOptions(c, 600));
+  if (adminBySms(env) && ownerPhones(env).includes(phone)) c.executionCtx.waitUntil(deliverCode(env, "sms", phone, code, null, true));
+}
+export async function verifyAdminCode(c: C, code: string) {
+  const l = await checkCode(c, code);
+  const used = await one(c.env, "UPDATE login_codes SET used_at=? WHERE id=? AND used_at IS NULL RETURNING id", now(), l.id);
+  // The number must still be one of Samuel's at the moment of signing in.
+  if (!used || !adminBySms(c.env) || !ownerPhones(c.env).some((p) => l.contact === `admin:${p}`)) {
+    await audit(c.env, "unknown", "admin sign-in failed", "session", "admin", ip(c));
+    throw new UserError(EXPIRED, 401);
+  }
+  deleteCookie(c, cookieName(c, "login"), { path: "/", secure: secure(c) });
+  await startAdmin(c, "SMS code");
 }
 /** Tells Samuel about every admin sign-in. It runs after the response, so a failed text never blocks signing in. */
 async function textOwner(env: Env, agent: string) {
-  if (!env.OWNER_PHONES || mode(env, "SMS") === "off") return;
+  if (!adminBySms(env)) return;
   const device = /iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(agent)?.[0].replace("Macintosh", "Mac") ?? "unknown device";
-  const text = `Freelancer OS: admin sign-in, ${dateTime(now())}, ${device}. Not you? Sign out all devices in More and change your password.`;
-  await Promise.all(env.OWNER_PHONES.split(",").map(async (n) => {
+  const text = `Freelancer OS: admin sign-in, ${dateTime(now())}, ${device}. Not you? Open More and sign out on all devices.`;
+  await Promise.all(ownerPhones(env).map(async (n) => {
     let units = 0, error: string | null = null;
-    try { units = (await sendSms(env, parsePhone(n)!, text, env.SMS_ALERT_SENDER)).units; }
+    try { units = (await sendSms(env, n, text, env.SMS_ALERT_SENDER)).units; }
     catch (e) {
       error = e instanceof Error ? e.message : String(e);
       console.error(JSON.stringify({ msg: "sign-in alert not sent", error }));
@@ -104,12 +133,14 @@ export async function requestCode(c: C, form: Row) {
   if (client) c.executionCtx.waitUntil(deliverCode(env, channel, contact, code, link && `${env.PORTAL_ORIGIN}/login/${link}?next=${encodeURIComponent(safeNext(form.next))}`));
   return { contact, channel };
 }
-async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: string, code: string, link: string | null) {
+async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: string, code: string, link: string | null, owner = false) {
+  // Counted apart, so clients asking for codes can never use up Samuel's own.
+  const kind = owner ? "sms-admin" : channel;
   let units = 0, error: string | null = null;
   try {
     if (channel !== "email") {
       const { limits } = await settings(env);
-      const n = (await one<{ n: number }>(env, "SELECT COUNT(*) AS n FROM auth_sends WHERE channel IN ('sms','whatsapp') AND ok=1 AND created_at > ?", later(-DAY)))!.n;
+      const n = (await one<{ n: number }>(env, `SELECT COUNT(*) AS n FROM auth_sends WHERE channel IN (${owner ? "'sms-admin'" : "'sms','whatsapp'"}) AND ok=1 AND created_at > ?`, later(-DAY)))!.n;
       if (n >= limits.authSmsPerDay) throw new Error("Daily limit for sign-in codes reached.");
     }
     if (mode(env, channel === "email" ? "EMAIL" : channel === "sms" ? "SMS" : "WHATSAPP") === "off") throw new Error("Channel is off.");
@@ -119,23 +150,24 @@ async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: 
     units = sent.units;
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
-    console.error(JSON.stringify({ msg: "sign-in code not sent", channel, error }));
+    console.error(JSON.stringify({ msg: "sign-in code not sent", channel: kind, error }));
   }
-  await run(env, "INSERT INTO auth_sends (id, channel, units, ok, error, created_at) VALUES (?,?,?,?,?,?)", id(), channel, units, error ? 0 : 1, error, now());
+  await run(env, "INSERT INTO auth_sends (id, channel, units, ok, error, created_at) VALUES (?,?,?,?,?,?)", id(), kind, units, error ? 0 : 1, error, now());
 }
 export const codeChannels = (env: Env) => ({ email: mode(env, "EMAIL") !== "off", sms: mode(env, "SMS") !== "off", whatsapp: mode(env, "WHATSAPP") !== "off" });
 export const canText = smsReaches;
 
 const EXPIRED = "That code is wrong or has expired. Ask for a new one.";
-export async function verifyCode(c: C, code: string) {
+async function checkCode(c: C, code: string): Promise<Row> {
   const lid = getCookie(c, cookieName(c, "login"));
   if (!lid) throw new UserError(EXPIRED, 401);
   await rateLimit(c.env, `verify-ip:${ip(c)}`, 30, HOUR);
   // Counting the attempt first means parallel guesses can't get more than five tries.
   const l = await one(c.env, "UPDATE login_codes SET attempts = attempts + 1 WHERE id=? AND used_at IS NULL AND attempts < 5 AND expires_at > ? RETURNING *", lid, now());
   if (!l || !(await safeEqual(await codeHash(c.env, lid, code.replace(/\D/g, "")), l.code_hash))) throw new UserError(EXPIRED, 401);
-  await finishLogin(c, l);
+  return l;
 }
+export async function verifyCode(c: C, code: string) { await finishLogin(c, await checkCode(c, code)); }
 export const peekLink = async (env: Env, link: string) => one(env, "SELECT id FROM login_codes WHERE link_hash=? AND used_at IS NULL AND expires_at > ?", await sha256(link), now());
 export async function verifyLink(c: C, link: string) {
   await rateLimit(c.env, `verify-ip:${ip(c)}`, 30, HOUR);
