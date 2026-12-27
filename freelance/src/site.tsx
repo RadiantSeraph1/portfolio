@@ -5,6 +5,7 @@ import { errorText, sameOrigin, secureHeaders } from "./http";
 import { admin } from "./admin/app";
 import { portal } from "./portal/app";
 import { api } from "./api";
+import { aiServer, consent } from "./ai/connect";
 import { webhooks } from "./webhooks";
 import { Doc, Head } from "./ui/kit";
 
@@ -13,7 +14,7 @@ function site(surface: "admin" | "portal") {
   app.use(secureHeaders);
   app.onError((e, c) => {
     const { message, status } = errorText(e);
-    if (c.req.header("x-form") || c.req.path.startsWith("/api/") || c.req.path.startsWith("/push/")) return c.json({ error: message, text: message }, status);
+    if (c.req.header("x-form") || c.req.path.startsWith("/api/") || c.req.path.startsWith("/oauth/") || c.req.path.startsWith("/push/")) return c.json({ error: message, text: message }, status);
     if (c.req.path.startsWith("/webhooks/")) return c.text(status === 500 ? "error" : message, status);
     return c.html(<Doc title="Freelance" surface="portal" body="narrow"><main><Head title={status === 404 ? "Not found" : "That didn't work"} sub={message} /><a class="button" href="/">Go to the start page</a></main></Doc>, status);
   });
@@ -27,7 +28,7 @@ function site(surface: "admin" | "portal") {
   return app;
 }
 
-const adminSite = site("admin").route("/api", api).use(sameOrigin).route("/", admin);
+const adminSite = site("admin").route("/api", api).route("/", aiServer).use(sameOrigin).route("/", consent).route("/", admin);
 const portalSite = site("portal").route("/webhooks", webhooks).use(sameOrigin).route("/", portal);
 
 /** Each hostname gets only its own app; anything else gets nothing. Runs inside the Durable Object: see heavy.ts. */

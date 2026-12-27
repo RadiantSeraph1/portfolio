@@ -6,16 +6,16 @@ import { all, audit, one, run, saveSetting, settings } from "../lib/db";
 import { DAY, date, dateTime, later, now, text, today, shortDate } from "../lib/format";
 import { id, sha256, token } from "../lib/crypto";
 import { CAPS, parsePlan } from "../domain/reminders";
-import { TEMPLATES, type Purpose, metaText } from "../domain/templates";
+import { PURPOSES, TEMPLATES, type Purpose, blanks, dropSuggestion, metaText, resetWording, saveWording, wordingOf } from "../domain/templates";
 import { STORAGE, fileSize, storageUsed } from "../domain/files";
 import { smsBalance } from "../providers/sms";
 import { notify } from "../providers/push";
 import { Act, Area, Empty, Head, Input, List, More, Row, Section } from "../ui/kit";
 import { page } from "./shell";
+import { connections as aiConnections, disconnect, sendingOf, setSending } from "../ai/connect";
 
 export const SCOPES = { read: "See clients, invoices and balances", leads: "Add leads", notes: "Add call notes", draft: "Write reminder drafts", send: "Approve and send a previewed message" } as const;
 export type Scope = keyof typeof SCOPES;
-const WA_PURPOSES = (Object.keys(TEMPLATES) as Purpose[]).filter((p) => p !== "custom");
 
 function connections(env: Env): [string, string, string[]][] {
   const need = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) => !v).map(([k]) => k);
@@ -38,10 +38,12 @@ export function settingsRoutes(app: Hono<App>) {
         </List></Section>
         <Section title="How you work"><List>
           <Row href="/settings" title="Business details, reminders and limits" sub="What clients see, when reminders are written, what you can spend" />
+          <Row href="/settings/wording" title="Standard messages" sub="The text of quote, invoice and reminder messages" />
           <Row href="/settings/terms" title="Agreement terms" sub="The standard wording in new agreements" />
         </List></Section>
         <Section title="Phone and services"><List>
           <Row href="/settings/phone" title="Phone alerts" sub="Get told when something needs you" />
+          <Row href="/settings/ai" title="Claude and ChatGPT" sub="Run your work from an AI chat" />
           <Row href="/settings/shortcuts" title="Apple Shortcuts" sub="Keys and step-by-step recipes" />
           <Row href="/settings/connections" title="Connections" sub="Email, payments, SMS and WhatsApp" />
         </List></Section>
@@ -126,13 +128,13 @@ export function settingsRoutes(app: Hono<App>) {
         <List>{connections(c.env).map(([name, m, missing]) => <Row title={name} sub={m === "mock" ? "Practice mode: nothing really goes out" : missing.length ? `Still needs ${missing.join(", ")}` : "All keys are in place"} status={<span class={`status ${m === "live" && !missing.length ? "good" : m === "mock" ? "wait" : ""}`}>{m === "live" ? (missing.length ? "Incomplete" : "On") : m === "mock" ? "Practice" : "Off"}</span>} />)}</List>
         <Section title="What you have used"><List><Row title="Client emails today" value={`${mails!.n} of ${s.limits.emailPerDay}`} /><Row title="SMS this month" sub={balance ?? "Not connected"} value={`${n("sms")} of ${s.limits.smsPerMonth}`} /><Row title="WhatsApp this month" value={`${n("whatsapp")} of ${s.limits.whatsappPerMonth}`} /><Row title="File storage" sub={`Uploads stop at ${fileSize(STORAGE.uploads)}, inside the ${fileSize(STORAGE.included)} Cloudflare includes`} value={fileSize(stored)} /></List></Section>
         <Section title="WhatsApp templates"><p class="sub">Create each of these in WhatsApp Manager with exactly this name and text, category Utility, language English. Tick it here once Meta approves it. Also create an Authentication template named <code>sign_in_code</code> with a copy-code button.</p>
-          <form method="post" action="/settings/whatsapp">{WA_PURPOSES.map((p) => <><label class="check"><input type="checkbox" name="approved" value={p} checked={s.whatsappApproved.includes(p)} /><span><b>{p}</b><pre class="prose">{metaText(p)}</pre></span></label></>)}<button>Save approvals</button></form>
+          <form method="post" action="/settings/whatsapp">{PURPOSES.map((p) => <><label class="check"><input type="checkbox" name="approved" value={p} checked={s.whatsappApproved.includes(p)} /><span><b>{p}</b><pre class="prose">{metaText(wordingOf(s.wording, p).short)}</pre></span></label></>)}<button>Save approvals</button></form>
         </Section></>
     ));
   });
   app.post("/settings/whatsapp", async (c) => {
     const picked = [(await form(c)).approved ?? []].flat() as string[];
-    await saveSetting(c.env, "whatsappApproved", WA_PURPOSES.filter((p) => picked.includes(p)));
+    await saveSetting(c.env, "whatsappApproved", PURPOSES.filter((p) => picked.includes(p)));
     return go(c, "/settings/connections", "Saved.");
   });
 
@@ -172,6 +174,64 @@ export function settingsRoutes(app: Hono<App>) {
     // Shown once, straight in the response, like Shortcut keys.
     return peoplePage(c, { name: adminName(c.env, key), link: await makeSetupLink(c.env, key, c.var.me) });
   });
+
+  // ------------------------------------------------------------ standard messages
+  const purposeOf = (v: string) => { if (!PURPOSES.includes(v as Purpose)) throw new UserError("Not found.", 404); return v as Purpose; };
+  app.get("/settings/wording", async (c) => {
+    const s = await settings(c.env);
+    return page(c, "more", "Standard messages", <><Head title="Standard messages" back={["/more", "More"]} sub="What the app writes for you at each step. You still read and approve every one before it goes out." />
+      <List>{PURPOSES.map((p) => <Row href={`/settings/wording/${p}`} title={TEMPLATES[p].label} sub={wordingOf(s.wording, p).subject} status={s.wordingIdeas[p] ? <span class="status wait">New wording to read</span> : s.wording[p] ? <span class="status">Your wording</span> : undefined} />)}</List></>);
+  });
+  app.get("/settings/wording/:which", async (c) => {
+    const p = purposeOf(c.req.param("which")), s = await settings(c.env), w = wordingOf(s.wording, p), idea = s.wordingIdeas[p], to = `/settings/wording/${p}`;
+    return page(c, "more", TEMPLATES[p].label, (
+      <><Head title={`${TEMPLATES[p].label} message`} back={["/settings/wording", "Standard messages"]} sub={`The app fills in ${blanks(p).map((b) => `{${b}}`).join(", ")}.`} />
+        {idea && <Section title="Suggested by AI"><article class="preview"><p class="subject">{idea.subject}</p><p class="prose">{idea.email}</p></article><p class="sub">Short version: {idea.short}</p>
+          <div class="stack"><Act to={to} label="Use this wording" kind="primary" fields={{ ...idea }} /><Act to={`${to}/drop`} label="Discard" /></div></Section>}
+        <Section title={idea ? "In use now" : "The message"}>
+        <form class="page-form" method="post" action={to}>
+          <Input label="Email subject" name="subject" value={w.subject} required />
+          <Area label="Email" name="email" value={w.email} rows={12} required hint="Keep {link} on a line of its own. It becomes the button." />
+          <Area label="Short version" name="short" value={w.short} rows={4} required hint="For SMS and WhatsApp. If you change it, Meta has to approve the WhatsApp template again." />
+          <div class="stack"><button class={idea ? "" : "primary"}>Save wording</button></div>
+        </form>
+        </Section>
+        {s.wording[p] && <div class="stack"><Act to={`${to}/reset`} label="Go back to the original wording" confirm="Replace your wording with the original?" /></div>}</>
+    ));
+  });
+  app.post("/settings/wording/:which", async (c) => { const p = purposeOf(c.req.param("which")); await saveWording(c.env, p, await form(c), c.var.me); return go(c, `/settings/wording/${p}`, "Saved. New messages will use it."); });
+  app.post("/settings/wording/:which/drop", async (c) => { const p = purposeOf(c.req.param("which")); await dropSuggestion(c.env, p); return go(c, `/settings/wording/${p}`, "Discarded."); });
+  app.post("/settings/wording/:which/reset", async (c) => { const p = purposeOf(c.req.param("which")); await resetWording(c.env, p, c.var.me); return go(c, `/settings/wording/${p}`, "Original wording is back."); });
+
+  // ------------------------------------------------------------ Claude and ChatGPT
+  app.get("/settings/ai", async (c) => {
+    const [links, sending] = await Promise.all([aiConnections(c.env, c.var.me), sendingOf(c.env, c.var.me)]), url = `${c.env.ADMIN_ORIGIN}/mcp`;
+    return page(c, "more", "Claude and ChatGPT", (
+      <><Head title="Claude and ChatGPT" back={["/more", "More"]} sub="Link your own account and ask it to add clients, write quotes, draft invoices or tell you who owes you. It uses your subscription, so there is no key to buy." />
+        <div class="next"><p><strong>The address to paste</strong><code>{url}</code></p><button type="button" class="primary" data-copy={url}>Copy address</button></div>
+        <div class="split">
+          <Section title="In Claude"><ol class="steps"><li>Open claude.ai in a browser and sign in to your own account.</li><li>Go to Customize, then Connectors.</li><li>Tap +, then Add custom connector. Name it Freelance and paste the address.</li><li>Tap Connect, sign in here if asked, then tap Connect again.</li><li>Ask: “What needs me today?”</li></ol></Section>
+          <Section title="In ChatGPT"><ol class="steps"><li>Open chatgpt.com/plugins in a browser and sign in to your own account.</li><li>Tap +, then Add custom MCP server.</li><li>Name it Freelance, paste the address and choose OAuth.</li><li>Connect, sign in here if asked, then tap Connect.</li></ol><p class="hint">Not every ChatGPT plan has this.</p></Section>
+        </div>
+        <Section title="Linked to your account">{links.length ? <List>{links.map((l) => <Row title={l.app} sub={`Linked ${dateTime(l.created_at)}. ${l.last_used_at ? `Last used ${dateTime(l.last_used_at)}` : "Not used yet"}.`} status={<Act to={`/settings/ai/${l.id}/disconnect`} label="Disconnect" confirm={`Disconnect ${l.app}? It loses access straight away.`} />} />)}</List> : <Empty>Nothing is linked yet.</Empty>}</Section>
+        <Section title="How sending works for you">
+          <form class="page-form" method="post" action="/settings/ai/sending">
+            <label class="check"><input type="radio" name="sending" value="app" checked={sending === "app"} /><span><b>Approve in the app.</b> The AI prepares messages and invoices. You get an alert, read it here and send it yourself.</span></label>
+            <label class="check"><input type="radio" name="sending" value="chat" checked={sending === "chat"} /><span><b>Send from chat.</b> The AI shows you the message and sends it when you say yes. It can also issue and cancel invoices, and change standard messages.</span></label>
+            <p class="hint">With Send from chat, keep Claude or ChatGPT set to ask before each action. If you tell it to always allow, nothing else checks it. Start a new chat after changing this.</p>
+            <div class="stack"><button>Save</button></div>
+          </form>
+        </Section>
+        <Section title="What it can never do"><p class="sub">Confirm payments, give refunds, change your MoMo or bank details, sign for a client, change a client's saved email or phone, or change who can sign in. Everything it does is in the <a href="/activity">activity log</a>.</p></Section></>
+    ));
+  });
+  app.post("/settings/ai/sending", async (c) => {
+    const v = (await form(c)).sending === "chat" ? "chat" : "app";
+    await setSending(c.env, c.var.me, v);
+    await audit(c.env, c.var.me, v === "chat" ? "let AI send from chat" : "set AI to approve in the app", "settings", "ai");
+    return go(c, "/settings/ai", "Saved. Start a new chat for it to take effect.");
+  });
+  app.post("/settings/ai/:id/disconnect", async (c) => { await disconnect(c.env, c.req.param("id"), c.var.me, c.var.me); return go(c, "/settings/ai", "Disconnected."); });
 
   // ------------------------------------------------------------ Shortcuts
   app.get("/settings/shortcuts", (c) => shortcutsPage(c));

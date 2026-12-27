@@ -1,6 +1,7 @@
 import type { Env } from "../env";
 import { UserError } from "../env";
 import { now } from "./format";
+import type { Wording } from "../domain/templates";
 
 export type Row = Record<string, any>;
 export const one = <T = Row>(env: Env, sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args).first<T>();
@@ -50,6 +51,10 @@ export interface Settings {
   reminders: ReminderPlan;
   limits: { emailPerDay: number; smsPerMonth: number; smsPartsPerMessage: number; whatsappPerMonth: number; authSmsPerDay: number };
   whatsappApproved: string[];
+  /** Changed standard messages; anything missing uses the built-in text. */
+  wording: Wording;
+  /** Rewrites an AI suggested, waiting for a yes. */
+  wordingIdeas: Wording;
   onboarding: string[];
   handover: string[];
   terms: string;
@@ -63,6 +68,8 @@ export const DEFAULTS: Settings = {
   reminders: { before: [3], after: [1, 7, 14], max: 4 },
   limits: { emailPerDay: 80, smsPerMonth: 200, smsPartsPerMessage: 3, whatsappPerMonth: 200, authSmsPerDay: 30 },
   whatsappApproved: [],
+  wording: {},
+  wordingIdeas: {},
   onboarding: [
     "Logo files and brand colours",
     "Text and photos for each page",

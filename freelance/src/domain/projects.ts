@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { UserError } from "../env";
 import { type Row, all, audit, auditStmt, must, one, run, settings, stmt } from "../lib/db";
-import { DAY, addMonths, date, money, now, parseDate, parseMoney, text, today } from "../lib/format";
+import { DAY, addMonths, date, money, now, oneOf, parseDate, parseMoney, text, today } from "../lib/format";
 import { id } from "../lib/crypto";
 import { COST, type Room } from "../cron";
 import { notify } from "../providers/push";
@@ -21,6 +21,19 @@ export async function createProject(env: Env, clientId: string, name: string, ac
   ]);
   return pid;
 }
+
+export async function addNote(env: Env, clientId: string, kind: unknown, body: unknown, actor: string) {
+  await must(env, "Client", "SELECT id FROM clients WHERE id=?", clientId);
+  await run(env, "INSERT INTO notes (id, client_id, kind, body, created_at) VALUES (?,?,?,?,?)", id(), clientId, oneOf(kind, ["note", "call"], "Type"), text(body, "Note"), now());
+  if (actor.startsWith("ai:")) await audit(env, actor, "note added", "client", clientId);
+}
+export async function addCost(env: Env, pid: string, f: Row, actor: string) {
+  await must(env, "Project", "SELECT id FROM projects WHERE id=?", pid);
+  await run(env, "INSERT INTO costs (id, project_id, description, category, amount, spent_on) VALUES (?,?,?,?,?,?)", id(), pid, text(f.description, "Description", 200), oneOf(f.category, ["domain", "hosting", "software", "contractor", "other"], "Type"), parseMoney(f.amount), parseDate(f.spent_on));
+  await audit(env, actor, "cost recorded", "project", pid);
+}
+export const addChecklistItem = (env: Env, pid: string, list: "onboarding" | "handover", label: unknown, answer: unknown) =>
+  run(env, "INSERT INTO checklist (id, project_id, list, position, label, answer) VALUES (?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM checklist WHERE project_id=? AND list=?),?,?)", id(), pid, list, pid, list, text(label, "Item", 300), text(answer, "Detail", 1000, false) || null);
 
 /** Loads any number of projects in seven queries. `where` picks them, using p for the project and c for its client. */
 export async function loadProjects(env: Env, where: string, ...args: unknown[]) {

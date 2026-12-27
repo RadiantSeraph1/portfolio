@@ -41,6 +41,14 @@ export async function endSession(c: C) {
   deleteCookie(c, cookieName(c, "session"), { path: "/", secure: secure(c) });
 }
 
+/** Where to go once signed in. Only the page that links an AI app asks for this. */
+export const rememberNext = (c: C, to: string) => setCookie(c, cookieName(c, "next"), to, cookieOptions(c, (15 * MIN) / 1000));
+export function takeNext(c: C) {
+  const to = getCookie(c, cookieName(c, "next"));
+  if (to) deleteCookie(c, cookieName(c, "next"), { path: "/", secure: secure(c) });
+  return to?.startsWith("/authorize?") ? to : "/";
+}
+
 /** Only paths on this site; anything else could send someone to a look-alike page after signing in. */
 export const safeNext = (v: unknown) => (typeof v === "string" && /^\/(?![/\\])[\w\-/#?=&.]*$/.test(v) ? v : "/");
 
@@ -72,7 +80,7 @@ async function logins(env: Env): Promise<Login[]> {
   });
 }
 export const OWNER = "samuel";
-export const adminName = (env: Env, key: string) => admins(env).find((a) => a.key === key)?.name ?? key;
+export const adminName = (env: Env, key: string): string => (key.startsWith("ai:") ? `${adminName(env, key.slice(3))}'s AI` : admins(env).find((a) => a.key === key)?.name ?? key);
 export const hasTeam = (env: Env) => admins(env).length > 1;
 /** Who is signed in to the admin side. Someone who has been taken out no longer counts. */
 export async function currentAdmin(c: C) {
@@ -180,8 +188,9 @@ export async function verifyAdminCode(c: C, code: string) {
     if (link && who) {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO admin_logins (key, email, password_hash, set_at) VALUES (?1,?2,?3,?4) ON CONFLICT (key) DO UPDATE SET email=?2, password_hash=?3, set_at=?4").bind(who.key, link.email, link.password_hash, now()),
-        // A new password ends every session opened with the old one.
+        // A new password ends every session and AI connection opened with the old one.
         env.DB.prepare("DELETE FROM sessions WHERE kind='admin' AND COALESCE(contact, ?)=?").bind(OWNER, who.key),
+        env.DB.prepare("UPDATE ai_connections SET revoked_at=? WHERE admin=? AND revoked_at IS NULL").bind(now(), who.key),
       ]);
       await audit(env, who.key, "chose an email and password", "admin", who.key, link.email);
     }

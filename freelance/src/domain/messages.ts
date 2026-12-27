@@ -9,7 +9,7 @@ import { sendWhatsAppTemplate, sendWhatsAppText } from "../providers/whatsapp";
 import { ProviderError } from "../providers/shared";
 import { notify } from "../providers/push";
 import { emailHtml } from "./email";
-import { TEMPLATES, type Purpose, fill, fillParams, placeholders } from "./templates";
+import { type Purpose, type Words, fill, fillParams, placeholders, wordingOf } from "./templates";
 
 export type Channel = "email" | "sms" | "whatsapp";
 export const CHANNELS: Channel[] = ["email", "sms", "whatsapp"];
@@ -63,8 +63,7 @@ async function facts(env: Env, d: Draft) {
   return { client, vars, balance };
 }
 
-function compose(purpose: Purpose, channel: Channel, vars: Record<string, string>) {
-  const t = TEMPLATES[purpose];
+function compose(t: Words, channel: Channel, vars: Record<string, string>) {
   if (channel === "email") return { subject: fill(t.subject, vars) || null, body: fill(t.email, vars), params: null };
   const params = channel === "whatsapp" && t.short ? placeholders(t.short).map((k) => vars[k] ?? "") : null;
   return { subject: null, body: fill(t.short, vars), params: params && JSON.stringify(params) };
@@ -80,7 +79,7 @@ export async function draftMessage(env: Env, d: Draft): Promise<string | null> {
     if (d.actor !== "system") throw new UserError(d.channel ? `${f.client.name} can't be reached by ${CHANNEL_LABEL[d.channel]}. Add the address, or record WhatsApp consent.` : `Add an email address or phone number for ${f.client.name} first.`);
     return null;
   }
-  const c = compose(d.purpose, channel, f.vars);
+  const c = compose(wordingOf((await settings(env)).wording, d.purpose), channel, f.vars);
   const mid = id();
   try {
     await run(env,
@@ -114,13 +113,13 @@ export async function editMessage(env: Env, mid: string, form: Row, actor: strin
     recipient = CHANNELS.includes(channel) ? addressFor(client, channel) : null;
     if (!recipient) throw new UserError(`${client.name} can't be reached that way. Add the address, or record WhatsApp consent.`);
     const f = await facts(env, { clientId: m.client_id, purpose: m.purpose, projectId: m.project_id, versionId: m.version_id, invoiceId: m.invoice_id, milestoneId: m.milestone_id, paymentId: m.payment_id, actor });
-    ({ subject, body, params } = compose(m.purpose, channel, f.vars));
+    ({ subject, body, params } = compose(wordingOf((await settings(env)).wording, m.purpose), channel, f.vars));
     if (m.purpose === "custom") body = m.body;
   } else if (params) {
     // WhatsApp templates are fixed text; only the blanks can change.
     const list = (JSON.parse(params) as string[]).map((_, i) => text(form[`param${i}`], "Each blank", 500).replace(/\s+/g, " "));
     params = JSON.stringify(list);
-    body = fillParams(m.purpose, list);
+    body = fillParams(wordingOf((await settings(env)).wording, m.purpose).short, list);
   } else {
     body = text(form.body, "Message", channel === "sms" ? 1500 : 10000);
     if (channel === "email") subject = text(form.subject, "Subject", 200).replace(/\n/g, " ");

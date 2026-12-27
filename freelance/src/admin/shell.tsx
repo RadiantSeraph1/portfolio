@@ -25,7 +25,8 @@ const Shell: FC<PropsWithChildren<{ title: string; tab: Tab; count: number; open
 export async function page(c: C, tab: Tab, title: string, body: Child) {
   const [n, open] = await Promise.all([one<{ n: number }>(c.env,
     `SELECT (SELECT COUNT(*) FROM messages WHERE status IN ('pending','failed')) + (SELECT COUNT(*) FROM payment_view WHERE status='pending' OR unallocated > 0)
-          + (SELECT COUNT(*) FROM invoices WHERE status='draft') AS n`),
+          + (SELECT COUNT(*) FROM invoices WHERE status='draft')
+          + (SELECT COUNT(*) FROM json_each((SELECT value FROM settings WHERE key='wordingIdeas'))) AS n`),
     all(c.env, "SELECT id, name FROM projects WHERE status='active' ORDER BY created_at DESC LIMIT 7")]);
   return c.html(<Shell title={title} tab={tab} count={n!.n} open={open} path={c.req.path} ok={flash(c)}>{body}</Shell>);
 }

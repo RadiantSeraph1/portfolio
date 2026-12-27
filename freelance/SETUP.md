@@ -136,3 +136,12 @@ Try each on the test copy first, with yourself as the client:
 - **Stop all messages of one kind:** set that provider to `"off"` and deploy.
 - **Restore the database:** `npx wrangler d1 time-travel --help`.
 - **Logs:** `npx wrangler tail --env production`.
+
+## Claude and ChatGPT
+
+Each admin links their own account under **More > Claude and ChatGPT**. No AI key is needed. Claude and ChatGPT reach the app at `ADMIN_ORIGIN/mcp`, sign in through the normal admin sign-in, and act as that person.
+
+- Each environment needs a KV namespace bound as `OAUTH_KV`: `npx wrangler kv namespace create <name>`, then put its id in `wrangler.jsonc`.
+- Only `claude.ai`, `claude.com` and `chatgpt.com` can be linked. The list is `APPS` in `src/ai/connect.tsx`.
+- The tools are in `src/ai/mcp.ts`. Confirming payments, refunds, payment details, signing, and sign-in are left out on purpose.
+- It needs https, so it can't be linked from plain `npm run dev`.

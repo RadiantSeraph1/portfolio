@@ -3,6 +3,8 @@
   "name": "freelancer-os-dev",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-22",
+  // Lets the server check who an AI app says it is without that request being turned back on this site.
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "observability": { "enabled": true, "traces": { "enabled": true } },
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "rules": [{ "type": "Data", "globs": ["**/*.ttf"], "fallthrough": true }],
@@ -29,6 +31,8 @@
   "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
   "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-dev", "database_id": "local", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-dev" }],
+  // Holds the sign-ins of linked AI apps, as hashes.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "local" }],
 
   "env": {
     // Separate database, bucket, hosts and Paystack test keys. Messages stay mocked until you choose otherwise.
@@ -57,7 +61,8 @@
       },
       "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
       "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os-staging", "database_id": "e761ce58-b1bd-4f1b-a032-cb7e4d4264ce", "migrations_dir": "migrations" }],
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-staging" }]
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os-staging" }],
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "e24604884e644578901bc6d4dd3c4442" }]
     },
     // Providers start "off" and are switched to "live" one at a time. Mock is refused in production.
     "production": {
@@ -85,7 +90,8 @@
       },
       "durable_objects": { "bindings": [{ "name": "HEAVY", "class_name": "Heavy" }] },
       "d1_databases": [{ "binding": "DB", "database_name": "freelancer-os", "database_id": "a8339889-5991-4982-bb7a-f2a858a5139c", "migrations_dir": "migrations" }],
-      "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os" }]
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "freelancer-os" }],
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "3590d515113a4098aefdc8e3d2cc441e" }]
     }
   }
 }

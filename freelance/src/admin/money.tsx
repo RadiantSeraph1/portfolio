@@ -2,11 +2,11 @@ import type { Hono } from "hono";
 import type { App } from "../auth";
 import { UserError } from "../env";
 import { form, go, pdf } from "../http";
-import { type Row as Rec, all, must, one } from "../lib/db";
+import { type Row as Rec, all, must, one, settings } from "../lib/db";
 import { METHOD, date, dateTime, money, parseMoney, plainMoney, smsParts, text, today, shortDate } from "../lib/format";
 import { CHANNELS, CHANNEL_LABEL, addressFor, approveMessage, cancelMessage, contentHash, draftMessage, editMessage, markSentByHand, sendMessage, staleReason } from "../domain/messages";
 import { KIND_LABEL, applyPayment, confirmPayment, issueInvoice, recordManual, recordRefund, rejectPayment, setDisputed, totals, voidInvoice } from "../domain/invoices";
-import { TEMPLATES, type Purpose, placeholders } from "../domain/templates";
+import { TEMPLATES, type Purpose, placeholders, wordingOf } from "../domain/templates";
 import { emailHtml } from "../domain/email";
 import { invoiceCopy, receiptCopy } from "../domain/pdfs";
 import { Act, Big, Area, Empty, Head, Input, Items, List, More, Row, Section, Select, Status, invoiceState } from "../ui/kit";
@@ -129,7 +129,7 @@ export function moneyRoutes(app: Hono<App>) {
     const open = ["pending", "failed"].includes(m.status), hash = open || m.status === "approved" ? await contentHash(c.env, m) : "";
     const stale = open || m.status === "approved" ? await staleReason(c.env, m) : null;
     const sms = m.channel === "sms" ? smsParts(m.body) : null, channel = CHANNEL_LABEL[m.channel as "email"], purpose = m.purpose as Purpose;
-    const params: string[] | null = m.params && JSON.parse(m.params), names = placeholders(TEMPLATES[purpose].short);
+    const params: string[] | null = m.params && JSON.parse(m.params), names = params ? placeholders(wordingOf((await settings(c.env)).wording, purpose).short) : [];
     const blank = m.purpose === "custom" && (!m.body.trim() || m.body.endsWith("\n\n") || (m.channel === "email" && !m.subject));
     const byHand = m.channel === "whatsapp" ? `https://wa.me/${m.recipient.slice(1)}?text=${encodeURIComponent(m.body)}` : m.channel === "sms" ? `sms:${m.recipient}?&body=${encodeURIComponent(m.body)}` : `mailto:${m.recipient}?subject=${encodeURIComponent(m.subject ?? "")}&body=${encodeURIComponent(m.body)}`;
     const editor = (

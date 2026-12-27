@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { UserError } from "../env";
-import { type ReminderPlan, type Row, all, settings } from "../lib/db";
+import { type ReminderPlan, type Row, all, audit, run, settings } from "../lib/db";
 import { daysBetween, today } from "../lib/format";
 import { COST, type Room } from "../cron";
 import { draftMessage } from "./messages";
@@ -20,6 +20,16 @@ export function parsePlan(form: Row): ReminderPlan {
   const all = [...plan.before.map((n) => -n), ...plan.after].sort((a, b) => a - b);
   if (all.some((n, i) => i > 0 && n - all[i - 1]! < CAPS.minGap)) throw new UserError(`Leave at least ${CAPS.minGap} days between reminders.`);
   return plan;
+}
+
+export async function setReminders(env: Env, cid: string, plan: ReminderPlan, actor: string) {
+  await run(env, "UPDATE clients SET reminders=? WHERE id=?", JSON.stringify(plan), cid);
+  await audit(env, actor, "reminder schedule changed", "client", cid);
+}
+export async function pauseReminders(env: Env, cid: string, paused: boolean, actor: string) {
+  await run(env, "UPDATE clients SET reminders_paused=? WHERE id=?", paused ? 1 : 0, cid);
+  if (paused) await run(env, "UPDATE messages SET status='cancelled', approved_hash=NULL, error='Reminders were paused.' WHERE client_id=? AND purpose='reminder' AND status IN ('pending','approved','failed')", cid);
+  await audit(env, actor, paused ? "reminders paused" : "reminders resumed", "client", cid);
 }
 
 /** The scheduled day this invoice is at, allowing one missed day. */

@@ -3,12 +3,12 @@ import { type App } from "../auth";
 import { UserError } from "../env";
 import { checkUpload, form, go, pdf } from "../http";
 import { type Row as Rec, all, audit, isUnique, must, one, run, settings } from "../lib/db";
-import { date, dateTime, money, now, oneOf, parseDate, parseEmail, parseMoney, parsePhone, shortDate, text, today } from "../lib/format";
+import { date, dateTime, money, now, oneOf, parseEmail, parsePhone, shortDate, text, today } from "../lib/format";
 import { id } from "../lib/crypto";
 import { CHANNEL_LABEL, channelsFor, draftMessage } from "../domain/messages";
 import { type AgreementContent, type QuoteContent, finalise, loadVersion, parseQuote, quoteFor, saveDraft } from "../domain/documents";
-import { type Project, addPlan, cancelProject, createProject, endPlan, loadProject, loadProjects, progress, readyForHandover, startMilestone, submitMilestone } from "../domain/projects";
-import { CAPS, parsePlan } from "../domain/reminders";
+import { type Project, addChecklistItem, addCost, addNote, addPlan, cancelProject, createProject, endPlan, loadProject, loadProjects, progress, readyForHandover, startMilestone, submitMilestone } from "../domain/projects";
+import { CAPS, parsePlan, pauseReminders, setReminders } from "../domain/reminders";
 import { draftInvoice, itemsTotal, parseItems, totals } from "../domain/invoices";
 import { documentCopy } from "../domain/pdfs";
 import { fileSize, storeFile } from "../domain/files";
@@ -187,8 +187,7 @@ export function work(app: Hono<App>) {
   app.post("/clients/:id", async (c) => go(c, `/clients/${await saveClient(c.env, await form(c), c.var.me, c.req.param("id"))}`, "Details saved."));
   app.post("/clients/:id/notes", async (c) => {
     const f = await form(c), cid = c.req.param("id");
-    await must(c.env, "Client", "SELECT id FROM clients WHERE id=?", cid);
-    await run(c.env, "INSERT INTO notes (id, client_id, kind, body, created_at) VALUES (?,?,?,?,?)", id(), cid, oneOf(f.kind, ["note", "call"], "Type"), text(f.body, "Note"), now());
+    await addNote(c.env, cid, f.kind, f.body, c.var.me);
     return go(c, `/clients/${cid}`, "Saved.");
   });
   app.post("/clients/:id/message", async (c) => go(c, `/messages/${await draftMessage(c.env, { clientId: c.req.param("id"), purpose: "custom", actor: c.var.me })}`));
@@ -197,16 +196,12 @@ export function work(app: Hono<App>) {
     return go(c, `/documents/${await quoteFor(c.env, pid)}`);
   });
   app.post("/clients/:id/reminders", async (c) => {
-    const cid = c.req.param("id");
-    await run(c.env, "UPDATE clients SET reminders=? WHERE id=?", JSON.stringify(parsePlan(await form(c))), cid);
-    await audit(c.env, c.var.me, "reminder schedule changed", "client", cid);
-    return go(c, `/clients/${cid}`, "Schedule saved.");
+    await setReminders(c.env, c.req.param("id"), parsePlan(await form(c)), c.var.me);
+    return go(c, `/clients/${c.req.param("id")}`, "Schedule saved.");
   });
   app.post("/clients/:id/reminders/pause", async (c) => {
-    const cid = c.req.param("id");
-    const r = await one(c.env, "UPDATE clients SET reminders_paused = 1 - reminders_paused WHERE id=? RETURNING reminders_paused", cid);
-    if (r?.reminders_paused) await run(c.env, "UPDATE messages SET status='cancelled', approved_hash=NULL, error='Reminders were paused.' WHERE client_id=? AND purpose='reminder' AND status IN ('pending','approved','failed')", cid);
-    await audit(c.env, c.var.me, r?.reminders_paused ? "reminders paused" : "reminders resumed", "client", cid);
+    const cid = c.req.param("id"), k = await must(c.env, "Client", "SELECT reminders_paused FROM clients WHERE id=?", cid);
+    await pauseReminders(c.env, cid, !k.reminders_paused, c.var.me);
     return go(c, `/clients/${cid}`);
   });
   app.post("/clients/:id/whatsapp", async (c) => {
@@ -329,15 +324,11 @@ export function work(app: Hono<App>) {
     if (!Number.isInteger(days) || days < 0 || days > 90) throw new UserError("Days to pay must be between 0 and 90.");
     return go(c, `/invoices/${await draftInvoice(c.env, { clientId: p.client_id, projectId: p.id, kind: items.every((i) => i.passthrough) ? "passthrough" : "other", items, dueDays: days, actor: c.var.me })}`);
   });
-  app.post("/projects/:id/costs", async (c) => {
-    const f = await form(c), pid = c.req.param("id");
-    await run(c.env, "INSERT INTO costs (id, project_id, description, category, amount, spent_on) VALUES (?,?,?,?,?,?)", id(), pid, text(f.description, "Description", 200), oneOf(f.category, ["domain", "hosting", "software", "contractor", "other"], "Type"), parseMoney(f.amount), parseDate(f.spent_on));
-    return go(c, `/projects/${pid}`, "Cost saved.");
-  });
+  app.post("/projects/:id/costs", async (c) => { await addCost(c.env, c.req.param("id"), await form(c), c.var.me); return go(c, `/projects/${c.req.param("id")}`, "Cost saved."); });
   app.post("/projects/:id/files", async (c) => { await must(c.env, "Project", "SELECT id FROM projects WHERE id=?", c.req.param("id")); await storeFile(c.env, c.req.param("id"), "admin", checkUpload(c), c.var.me); return go(c, `/projects/${c.req.param("id")}`, "File shared."); });
   app.post("/projects/:id/checklist", async (c) => {
     const f = await form(c), pid = c.req.param("id"), list = oneOf(f.list, ["onboarding", "handover"], "List");
-    await run(c.env, "INSERT INTO checklist (id, project_id, list, position, label, answer) VALUES (?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM checklist WHERE project_id=? AND list=?),?,?)", id(), pid, list, pid, list, text(f.label, "Item", 300), text(f.answer, "Detail", 1000, false) || null);
+    await addChecklistItem(c.env, pid, list, f.label, f.answer);
     return go(c, `/projects/${pid}#${list}`);
   });
   app.post("/checklist/:id/toggle", async (c) => {

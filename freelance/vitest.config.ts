@@ -15,6 +15,9 @@ export default defineConfig({
       miniflare: {
         bindings: {
           MIGRATIONS: await readD1Migrations("./migrations"),
+          // https, as in production: linking an AI app refuses anything else.
+          ADMIN_ORIGIN: "https://admin.freelance.test",
+          PORTAL_ORIGIN: "https://freelance.test",
           ADMIN_EMAIL: "owner@example.com",
           OWNER_PHONES: "0240000001, 0240000000",
           ADMIN_PASSWORD_HASH: ownerHash,
