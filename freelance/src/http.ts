@@ -10,7 +10,7 @@ const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 
 export const secureHeaders: MiddlewareHandler<App> = async (c, next) => {
   await next();
-  c.header("Content-Security-Policy", CSP);
+  if (!c.res.headers.has("Content-Security-Policy")) c.header("Content-Security-Policy", CSP);
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "same-origin");
   c.header("Strict-Transport-Security", "max-age=31536000");

@@ -9,7 +9,7 @@ import { digits, hex, hmac, id, safeEqual, sha256, token, totpStep } from "./lib
 import { sendEmail } from "./providers/email";
 import { sendSms, sendSmsCode, smsReaches } from "./providers/sms";
 import { sendWhatsAppCode } from "./providers/whatsapp";
-import { emailHtml } from "./domain/messages";
+import { emailHtml } from "./domain/email";
 
 export type App = { Bindings: Env; Variables: { me: string; client: Row; session: Row; scopes: string[]; tokenName: string } };
 type C = Context<App>;
@@ -247,7 +247,8 @@ async function deliverCode(env: Env, channel: "email" | "sms" | "whatsapp", to: 
     // Says who it's from, what it's for and why it came, and has no long link: a bare code and a random link look like a scam to a spam filter.
     const text = owner ? `Your admin sign-in code is ${code}\n\nEnter it on the Freelancer OS page you're signing in to. It works once and stops working after 10 minutes.\n\nIf you didn't try to sign in, someone may know your password: sign in and change it.`
       : `Hello ${name},\n\nYour sign-in code is ${code}\n\nEnter it on the page where you asked for it, to see your project, documents and invoices with Samuel Maclar. It works once and stops working after 10 minutes.\n\nIf you didn't ask for this, you can ignore it.`;
-    const sent = channel === "email" ? await sendEmail(env, { id: id(), to, subject: owner ? `${code} is your Freelancer OS sign-in code` : `${code} is your code to sign in to your project with Samuel Maclar`, text, html: emailHtml(text) })
+    const subject = owner ? `${code} is your Freelancer OS sign-in code` : `${code} is your code to sign in to your project with Samuel Maclar`;
+    const sent = channel === "email" ? await sendEmail(env, { id: id(), to, subject, text, html: emailHtml({ subject, body: text, code }) })
       : channel === "sms" ? await sendSmsCode(env, to, code) : await sendWhatsAppCode(env, to, code);
     units = sent.units;
   } catch (e) {

@@ -1,3 +1,4 @@
+import { emailHtml } from "../src/domain/email";
 import { describe, expect, it } from "vitest";
 import { addMonths, parseMoney, parsePhone, smsParts } from "../src/lib/format";
 import { encryptPush } from "../src/providers/push";
@@ -44,5 +45,26 @@ describe("units", () => {
     const key = await crypto.subtle.importKey("raw", await hkdf(ikm, salt, enc.encode("Content-Encoding: aes128gcm\0"), 16), "AES-GCM", false, ["decrypt"]);
     const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: await hkdf(ikm, salt, enc.encode("Content-Encoding: nonce\0"), 12) }, key, out.slice(86)));
     expect(new TextDecoder().decode(plain)).toBe("A payment came in\x02");
+  });
+});
+
+describe("the branded email", () => {
+  const body = "Hello Ama <b>,\n\nInvoice INV-1 is ready.\n\nSee the invoice and pay here:\nhttps://freelance.example.com/i/1?a=1&b=2\n\nThank you.";
+  it("turns the approved link into one button and the amount into a figure, and escapes the rest", () => {
+    const html = emailHtml({ subject: "Invoice INV-1: GHS 1,500.00", body, purpose: "invoice" });
+    expect(html.match(/<a class="btn"/g)).toHaveLength(1);
+    expect(html).toContain('href="https://freelance.example.com/i/1?a=1&#38;b=2"');
+    expect(html).toContain(">Invoice INV-1</h1>");
+    expect(html).toContain(">GHS 1,500.00</p>");
+    expect(html).toContain("Ama &#60;b&#62;,");
+    expect(html).toContain("Thank you.");
+    expect(html).not.toContain("<img");
+  });
+  it("keeps every word of a message without a button, and shows a code once", () => {
+    const custom = emailHtml({ subject: "Hello", body, purpose: "custom" });
+    expect(custom).not.toContain('class="btn"');
+    expect(custom).toContain(">https://freelance.example.com/i/1?a=1&#38;b=2</a>");
+    const code = emailHtml({ subject: "123456 is your code", body: "Hello Ama,\n\nYour sign-in code is 123456\n\nIgnore it if you didn't ask.", code: "123456" });
+    expect(code.split("<body")[1]!.match(/123456/g)).toHaveLength(1);
   });
 });

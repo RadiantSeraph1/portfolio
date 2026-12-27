@@ -8,7 +8,8 @@ import { getReceivedEmail, sendEmail, verifyResend } from "./providers/email";
 import { verifyMeta } from "./providers/whatsapp";
 import { verifyPaystack } from "./providers/paystack";
 import { notify } from "./providers/push";
-import { emailHtml, recordDelivery } from "./domain/messages";
+import { emailHtml } from "./domain/email";
+import { recordDelivery } from "./domain/messages";
 import { recordRefund, setDisputed, settleCheckout } from "./domain/invoices";
 
 const LIMIT = 512 * 1024;
@@ -90,7 +91,8 @@ async function forwardReply(env: Env, emailId: string) {
   // Forward first: it carries an idempotency key, so a retry can't deliver it twice.
   if (env.FORWARD_TO) {
     const body = `From: ${mail.from}\n\n${text}${files}`;
-    await sendEmail(env, { id: `fwd-${emailId}`, to: env.FORWARD_TO, subject: `Fwd: ${mail.subject ?? "(no subject)"}`, text: body, html: emailHtml(body), replyTo: from });
+    const subject = `Fwd: ${mail.subject ?? "(no subject)"}`;
+    await sendEmail(env, { id: `fwd-${emailId}`, to: env.FORWARD_TO, subject, text: body, html: emailHtml({ subject, body }), replyTo: from });
   }
   if (client) await run(env, "INSERT INTO notes (id, client_id, kind, body, created_at) VALUES (?,?,'reply',?,?) ON CONFLICT DO NOTHING", `mail-${emailId}`, client.id, `${mail.subject ?? ""}\n${text}${files}`.trim().slice(0, 5000), now());
   return client ? "forwarded and filed" : "forwarded";

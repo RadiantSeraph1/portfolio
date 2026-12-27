@@ -8,6 +8,7 @@ import { canSendSms, sendSms, smsReaches } from "../providers/sms";
 import { sendWhatsAppTemplate, sendWhatsAppText } from "../providers/whatsapp";
 import { ProviderError } from "../providers/shared";
 import { notify } from "../providers/push";
+import { emailHtml } from "./email";
 import { TEMPLATES, type Purpose, fill, fillParams, placeholders } from "./templates";
 
 export type Channel = "email" | "sms" | "whatsapp";
@@ -196,7 +197,7 @@ async function overLimit(env: Env, m: Row): Promise<string | null> {
 }
 
 async function dispatch(env: Env, m: Row, client: Row) {
-  if (m.channel === "email") return sendEmail(env, { id: m.id, to: m.recipient, subject: m.subject, text: m.body, html: emailHtml(m.body), replyTo: (await settings(env)).business.email });
+  if (m.channel === "email") return sendEmail(env, { id: m.id, to: m.recipient, subject: m.subject, text: m.body, html: emailHtml(m as { subject: string; body: string; purpose: Purpose }), replyTo: (await settings(env)).business.email });
   if (m.channel === "sms") return sendSms(env, m.recipient, m.body);
   if (m.params) {
     if (mode(env, "WHATSAPP") === "live" && !(await settings(env)).whatsappApproved.includes(m.purpose))
@@ -278,10 +279,3 @@ export async function recordDelivery(env: Env, providerId: string, outcome: "del
 
 export const waitingMessages = (env: Env) =>
   all(env, "SELECT m.*, c.name AS client_name FROM messages m JOIN clients c ON c.id = m.client_id WHERE m.status IN ('pending','failed') ORDER BY m.created_at DESC");
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-export function emailHtml(body: string) {
-  const paras = esc(body).split(/\n{2,}/).map((p) =>
-    `<p style="margin:0 0 16px">${p.replace(/\n/g, "<br>").replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#1b1a17;font-weight:600">${u}</a>`)}</p>`);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Samuel Maclar</title></head><body style="margin:0;background:#ffffff"><div style="max-width:560px;margin:0 auto;padding:32px 20px;font:16px/1.55 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1b1a17">${paras.join("")}<p style="margin:28px 0 0;padding-top:16px;border-top:1px solid #e2dfd8;color:#5e594f;font-size:14px">Samuel Maclar, full-stack developer<br><a href="https://samuelmaclar.com" style="color:#5e594f">samuelmaclar.com</a></p></div></body></html>`;
-}

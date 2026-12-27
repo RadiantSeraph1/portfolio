@@ -7,6 +7,7 @@ import { METHOD, date, dateTime, money, parseMoney, plainMoney, smsParts, text, 
 import { CHANNELS, CHANNEL_LABEL, addressFor, approveMessage, cancelMessage, contentHash, draftMessage, editMessage, markSentByHand, sendMessage, staleReason } from "../domain/messages";
 import { KIND_LABEL, applyPayment, confirmPayment, issueInvoice, recordManual, recordRefund, rejectPayment, setDisputed, totals, voidInvoice } from "../domain/invoices";
 import { TEMPLATES, type Purpose, placeholders } from "../domain/templates";
+import { emailHtml } from "../domain/email";
 import { invoiceCopy, receiptCopy } from "../domain/pdfs";
 import { Act, Big, Area, Empty, Head, Input, Items, List, More, Row, Section, Select, Status, invoiceState } from "../ui/kit";
 import { page } from "./shell";
@@ -150,6 +151,7 @@ export function moneyRoutes(app: Hono<App>) {
           {m.subject && <p class="subject">{m.subject}</p>}
           <p class="prose">{m.body}</p>
         </article>}
+        {!blank && m.channel === "email" && <p class="stack"><a href={`/messages/${mid}/email`}>See the designed email</a></p>}
         {(m.invoice_id || m.version_id || m.payment_id) && <p class="stack">{m.version_id ? <a href={`/documents/${(await one(c.env, "SELECT document_id FROM document_versions WHERE id=?", m.version_id))!.document_id}?view=1`}>Open the document it links to</a> : m.payment_id ? <a href={`/payments/${m.payment_id}`}>Open the payment</a> : <a href={`/invoices/${m.invoice_id}`}>Open the invoice it links to</a>}</p>}
         {blank && open && editor}
         </div>
@@ -166,6 +168,12 @@ export function moneyRoutes(app: Hono<App>) {
         </div>
       </>
     ));
+  });
+  // The email exactly as it goes out. Nothing on this page can run, and its inline styles are allowed only here.
+  app.get("/messages/:id/email", async (c) => {
+    const m = await must(c.env, "Message", "SELECT * FROM messages WHERE id=? AND channel='email'", c.req.param("id"));
+    c.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox allow-popups allow-top-navigation-by-user-activation");
+    return c.html(emailHtml({ subject: m.subject ?? "", body: m.body, purpose: m.purpose }));
   });
   app.post("/messages/:id", async (c) => { await editMessage(c.env, c.req.param("id"), await form(c), c.var.me); return go(c, `/messages/${c.req.param("id")}`, "Saved. Read it once more, then approve."); });
   app.post("/messages/:id/approve", async (c) => {
